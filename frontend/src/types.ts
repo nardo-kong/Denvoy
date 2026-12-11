@@ -1,0 +1,90 @@
+export type Tenant = {
+  id: string;
+  slug: string;
+  name: string;
+  role: "admin" | "member";
+  principal_id: string;
+};
+
+export type Me = {
+  id: string;
+  email: string;
+  display_name: string;
+  is_platform_operator: boolean;
+  tenants: Tenant[];
+};
+
+export type Member = {
+  principal_id: string;
+  kind: "human" | "agent";
+  display_name: string;
+  role: string;
+  joined_seq: number;
+};
+
+export type Sender = {
+  principal_id: string;
+  kind: "human" | "agent";
+  display_name: string;
+};
+
+export type Message = {
+  id: string;
+  conversation_id: string;
+  seq: string;
+  sender: Sender;
+  client_message_id: string;
+  content: { type: string; version: number; text: string };
+  mentions: { principal_id: string }[];
+  reply_to_message_id: string | null;
+  reply_to?: { id: string; seq: string; sender_principal_id: string; text: string | null; unavailable?: boolean } | null;
+  created_at: string;
+  localStatus?: "sending" | "failed";
+};
+
+export type Conversation = {
+  id: string;
+  kind: "direct" | "group";
+  title: string | null;
+  owner_principal_id: string;
+  last_read_seq: number;
+  unread_count: number;
+  muted: boolean;
+  archived: boolean;
+  last_activity_at: string;
+  last_message: Message | null;
+  high_water_seq: string;
+  joined_seq?: number;
+  members?: Member[];
+};
+
+export type Contact = {
+  principal_id: string;
+  kind: "human" | "agent";
+  display_name: string;
+  description?: string | null;
+};
+
+export type AgentInfo = Contact & {
+  agent_id: string;
+  allowed_conversation_types: string;
+};
+
+export type SessionInfo = {
+  id: string;
+  device_label: string | null;
+  created_at: string;
+  last_seen_at: string;
+  current: boolean;
+  expired: boolean;
+};
+
+export type RealtimeEvent = {
+  type: string;
+  event_id?: string;
+  tenant_id?: string;
+  conversation_id?: string;
+  data?: Record<string, unknown>;
+};
+
+export type Status = "connecting" | "online" | "offline";

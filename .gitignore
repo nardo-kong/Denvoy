@@ -29,5 +29,6 @@ coverage/
 *.tsbuildinfo
 
 # Misc
+backups/
 tmp/
 .cache/

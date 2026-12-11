@@ -1,7 +1,140 @@
-# Denvoy
+# Denvoy — Agent Messenger (P0 prototype)
 
-> 專案簡介待補（技術棧與結構確定後更新）。
+Denvoy is a self-hosted, invite-only messaging PWA for people and named AI agents. It is an independent
+product: it does not read or write Elli / SF business databases, and it does not depend on paid chat,
+push or identity SaaS.
 
-## 開發環境
+This repository contains a runnable P0 slice: web client, API, realtime gateway, durable outbox, Agent
+Integration API, signed webhooks, a reference Echo Agent and Docker Compose deployment.
 
-待補。
+> Status: **P0 in progress.** See [docs/ACCEPTANCE_REPORT.md](docs/ACCEPTANCE_REPORT.md) for an honest,
+> test-by-test status. Nothing here is approved for real customer data.
+
+## What works today
+
+- Invitation-only accounts (one-time hashed tokens), Argon2id passwords, server sessions, CSRF and
+  Origin checks, device session revocation, admin-issued password-reset links.
+- Tenants with hard data isolation; contacts are default-deny and granted by an admin.
+- Direct and group conversations, membership epochs (history visible only from join), owner transfer,
+  mute/archive preferences, structured mentions, quotes, read cursors, unread counts.
+- Message send with per-conversation `seq`, idempotency by `client_message_id`, optimistic UI with
+  retry, history pagination, WebSocket live updates with reconnect and periodic reconciliation.
+- Durable PostgreSQL outbox with retries/backoff, dead-letter handling and admin replay.
+- Agent registry, scoped bearer credentials, conversation grants (`observe_all` / `mention_only`),
+  verified identity links, opaque context links, HMAC-signed webhooks and an agent send API.
+- Web Push (VAPID + RFC 8291 `aes128gcm`) implemented directly on `cryptography` — no extra push SDK.
+  Includes service worker, installable manifest and iOS Home Screen guidance.
+- Docker Compose: PostgreSQL, API, worker, Echo connector and Nginx serving the SPA.
+
+## Quick start
+
+Requirements: Docker Engine + Compose v2. Node/Python are not needed on the host.
+
+```bash
+git clone https://github.com/nardo-kong/Denvoy.git
+cd Denvoy
+
+cp .env.example .env
+# fill POSTGRES_PASSWORD, APP_SECRET_KEY (openssl rand -base64 48)
+# generate VAPID keys:
+docker compose run --rm api python -m app.tools.gen_vapid
+# paste VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY into .env
+
+docker compose up -d --build
+docker compose exec api python -m app.seed     # demo data only, never in production
+```
+
+Open <http://localhost:8080>. Demo accounts (password `dev-password-123456`):
+
+| Account | Role |
+|---|---|
+| `admin@wmhotel.test` | Hotel tenant admin |
+| `bride@example.test` | Hotel member, owner of “Our Wedding” group |
+| `coordinator@example.test` | Hotel member |
+| `employee1@acme.test` | Enterprise member, DM with SF Agent |
+
+Seed prints one-time agent tokens (`ak_seed_elli…`, `ak_seed_echo…`, `ak_seed_sf…`) and the webhook
+signing secret. These are development values; `.env` is git-ignored.
+
+Smoke checks:
+
+```bash
+docker compose exec api python -m scripts.smoke http://web
+docker compose exec api python -m scripts.echo_demo http://web   # @Echo Agent in the demo group
+```
+
+API docs (non-production): <http://localhost:8080/api/docs>.
+
+## Tests
+
+Integration tests run against real PostgreSQL, never SQLite:
+
+```bash
+docker compose exec api pip install -r /app/requirements-dev.txt   # not in the runtime image
+docker compose exec api pytest -q
+```
+
+Or use the dev container flow documented in `docs/runbook.md`. Current suite: 17 tests covering auth,
+CSRF, tenant isolation, invitation binding, canonical DMs, idempotent and concurrent sends, group
+history boundaries, member removal, read cursors, pagination, mention validation, agent credentials,
+signed webhook delivery, credential revocation and WebSocket handshake.
+
+## Architecture
+
+```
+Browser / PWA ──HTTPS/WSS──► Nginx ──► FastAPI (REST + WS)
+                                        │
+                                        ├── PostgreSQL (source of truth, LISTEN/NOTIFY wake-up)
+                                        └── outbox_events ──► Worker ──► signed webhooks ──► Agents
+                                                                   └──► Web Push (self-hosted VAPID)
+
+Connectors (Elli / SF / Echo) ──scoped REST + signed webhook──► Agent Gateway
+```
+
+Rules kept deliberately:
+
+- Postgres is authoritative; NOTIFY carries IDs only and is never the queue.
+- Messages are committed together with outbox rows; ACK means “persisted”.
+- Tenants are separated by `tenant_id` on every scoped table and re-checked in the service layer.
+- Agents use their own credentials and grants; they never use human sessions or the database.
+
+## Repository layout
+
+```
+backend/            FastAPI app, models, services, routers, worker, Alembic migrations, tests
+frontend/           React + TypeScript + Vite PWA (custom CSS, no UI framework dependency)
+connectors/common/  small Python client + webhook signature verifier
+connectors/echo/    reference agent (signature check, dedupe, reply, proactive send endpoint)
+deployment/         Nginx config, container entrypoint, backup/restore scripts
+docs/               ADRs, threat model, runbook, acceptance report, license inventory
+docker-compose.yml
+.env.example
+```
+
+## Security posture (P0)
+
+- HTTPS/WSS is expected in front of the stack (host Nginx or a TLS terminator). The bundled Nginx is
+  HTTP-only for local use; `APP_ENV=production` refuses insecure cookies/origins and missing VAPID keys.
+- Passwords: Argon2id (`m=64MiB, t=3, p=4`). Session cookies are HttpOnly + SameSite=Lax; CSRF is a
+  double-submit token checked on every unsafe cookie-authenticated request.
+- Webhook callbacks and push endpoints are SSRF-checked (HTTPS, no userinfo, private ranges blocked
+  unless explicitly allowed for development).
+- Logs never include message bodies, tokens or secrets. Audit rows carry metadata only.
+
+See [docs/security.md](docs/security.md) for the threat model and remaining gaps.
+
+## Known limitations (P0)
+
+- Attachments/images, rich cards and action buttons are P1 and not implemented.
+- Archive exists in the API/preferences but has no UI toggle yet; member management UI is minimal
+  (add/remove via API/Admin; group leave in the chat header).
+- Real-device push (iOS 16.4+ Home Screen, Android Chrome) has not been exercised in this environment.
+- Load targets (100 WS connections, 20 msg/s, 100k messages) are not yet measured.
+- Elli and SF connectors are not implemented; only the Echo reference connector ships.
+- psycopg is LGPL-3.0-only; using it as a library is recorded in `LICENSE_INVENTORY.md` and needs the
+  product owner's sign-off (or a swap to a permissive driver).
+- No Playwright E2E suite yet; backend integration tests are the current gate.
+
+## License
+
+Proprietary, all rights reserved (see `LICENSE`). Third-party notices live in `LICENSE_INVENTORY.md`.
