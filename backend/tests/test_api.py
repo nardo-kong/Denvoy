@@ -2,7 +2,16 @@ from __future__ import annotations
 
 import uuid
 
-from .conftest import invite_member, login, make_tenant, message_payload, new_client, principal_id, seed_operator
+from .conftest import (
+    TEST_PASSWORD,
+    invite_member,
+    login,
+    make_tenant,
+    message_payload,
+    new_client,
+    principal_id,
+    seed_operator,
+)
 
 
 def test_invitation_redeem_login_and_reuse(app):
@@ -14,15 +23,15 @@ def test_invitation_redeem_login_and_reuse(app):
     # Re-using the invitation token must fail.
     r = admin.post(
         "/api/v1/auth/invitations/redeem",
-        json={"token": "x" * 40, "password": "test-password-123456"},
+        json={"token": "x" * 40, "password": TEST_PASSWORD},
     )
     assert r.status_code == 400
 
     # Login with a wrong password is indistinguishable from an unknown account.
     bad = new_client(app)
-    r = bad.post("/api/v1/auth/login", json={"email": admin_email, "password": "wrong-password-123"})
+    r = bad.post("/api/v1/auth/login", json={"email": admin_email, "password": TEST_PASSWORD + "-wrong"})
     assert r.status_code == 401
-    r2 = bad.post("/api/v1/auth/login", json={"email": "nobody@nowhere.test", "password": "wrong-password-123"})
+    r2 = bad.post("/api/v1/auth/login", json={"email": "nobody@nowhere.test", "password": TEST_PASSWORD + "-wrong"})
     assert r2.status_code == 401
     assert r.json()["error"]["code"] == r2.json()["error"]["code"] == "invalid_credentials"
 
@@ -74,7 +83,7 @@ def test_invitation_is_bound_to_email(app):
     other = new_client(app)
     r = other.post(
         "/api/v1/auth/invitations/redeem",
-        json={"token": token, "password": "test-password-123456"},
+        json={"token": token, "password": TEST_PASSWORD},
     )
     # The invitation defines the account email; the redeemer cannot choose another identity.
     assert r.status_code == 200

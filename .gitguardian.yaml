@@ -1,0 +1,8 @@
+# GitGuardian configuration.
+# Test fixtures intentionally contain fake credentials generated at runtime, but
+# historical commits may still contain placeholder-like strings. Real secrets live
+# only in the untracked .env file.
+version: 2
+secret:
+  ignored_paths:
+    - "backend/tests/**"

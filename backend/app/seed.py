@@ -30,7 +30,9 @@ from .models import (
 from .security import hash_password, hash_token, normalize_email
 from .services.crypto import encrypt_secret
 
-PASSWORD = os.environ.get("SEED_PASSWORD", "dev-password-123456")
+PASSWORD = os.environ.get("SEED_PASSWORD") or ""
+if len(PASSWORD) < 12:
+    raise SystemExit("SEED_PASSWORD (>=12 chars) must be set to seed demo users")
 AGENT_SECRET = os.environ.get("SEED_AGENT_SECRET") or pysecrets.token_urlsafe(24)
 WEBHOOK_SECRET = os.environ.get("SEED_WEBHOOK_SECRET") or pysecrets.token_urlsafe(24)
 

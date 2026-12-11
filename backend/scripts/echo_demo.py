@@ -1,6 +1,7 @@
 """Exercise the Echo connector in the seeded demo group."""
 from __future__ import annotations
 
+import os
 import sys
 import time
 import uuid
@@ -8,11 +9,14 @@ import uuid
 import httpx
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+PASSWORD = os.environ.get("SEED_PASSWORD", "")
+if not PASSWORD:
+    raise SystemExit("SEED_PASSWORD must be set (demo account password)")
 
 
 def main() -> None:
     c = httpx.Client(base_url=BASE, timeout=10)
-    r = c.post("/api/v1/auth/login", json={"email": "bride@example.test", "password": "dev-password-123456"})
+    r = c.post("/api/v1/auth/login", json={"email": "bride@example.test", "password": PASSWORD})
     r.raise_for_status()
     c.headers["x-csrf-token"] = c.cookies["dv_csrf"]
     me = c.get("/api/v1/me").json()

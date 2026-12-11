@@ -12,10 +12,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: str = "development"  # development | staging | production
-    database_url: str = "postgresql+psycopg://messenger:messenger@localhost:5432/messenger"
+    database_url: str = "postgresql+psycopg://localhost:5432/messenger"
     public_origin: str = "http://localhost:8080"
     trusted_origins: str = "http://localhost:8080,http://127.0.0.1:8080"
-    app_secret_key: str = "dev-only-change-me"
+    app_secret_key: str = ""
     webhook_allow_private: bool = True
 
     session_idle_days: int = 7
@@ -46,7 +46,9 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.trusted_origins.split(",") if o.strip()]
 
     def validate_runtime(self) -> None:
-        """Fail closed: refuse insecure production configuration."""
+        """Fail closed: never run without strong secrets."""
+        if not self.app_secret_key or len(self.app_secret_key) < 32:
+            raise RuntimeError("app_secret_key must be set to a random value of at least 32 characters")
         if self.app_env == "production":
             if not self.cookie_secure:
                 raise RuntimeError("cookie_secure must be true in production")
@@ -54,8 +56,6 @@ class Settings(BaseSettings):
                 raise RuntimeError("public_origin must be https in production")
             if not self.vapid_public_key or not self.vapid_private_key:
                 raise RuntimeError("VAPID keys are required in production")
-            if self.app_secret_key == "dev-only-change-me" or len(self.app_secret_key) < 32:
-                raise RuntimeError("app_secret_key must be a random value of at least 32 characters")
 
 
 @lru_cache

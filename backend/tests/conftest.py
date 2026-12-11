@@ -1,27 +1,36 @@
 from __future__ import annotations
 
 import os
+import secrets
 import uuid
 
-os.environ.setdefault(
-    "DATABASE_URL", os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://messenger:messenger@dv-postgres:5432/messenger_test")
-)
+import pytest
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
+if not TEST_DATABASE_URL:
+    pytest.skip(
+        "TEST_DATABASE_URL must point at a disposable PostgreSQL database (real PostgreSQL, never SQLite)",
+        allow_module_level=True,
+    )
+
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ.setdefault("APP_ENV", "development")
 os.environ.setdefault("TRUSTED_ORIGINS", "http://testserver,http://localhost:5173")
 os.environ.setdefault("COOKIE_SECURE", "false")
 os.environ.setdefault("WEBHOOK_ALLOW_PRIVATE", "true")
-os.environ.setdefault("APP_SECRET_KEY", "test-secret-key-0123456789abcdef0123456789abcdef")
+os.environ.setdefault("APP_SECRET_KEY", secrets.token_hex(32))
 
 import psycopg
-import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
-TEST_DSN = os.environ["DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://")
+TEST_DSN = TEST_DATABASE_URL.replace("postgresql+psycopg://", "postgresql://")
 ADMIN_DSN = TEST_DSN.rsplit("/", 1)[0] + "/postgres"
-SERVER_DSN = TEST_DSN.rsplit("/", 1)[0]
+
+# Generated per run so no reusable credential literal lives in the repository.
+TEST_PASSWORD = secrets.token_urlsafe(18)
 
 
 def _ensure_database() -> None:
@@ -93,14 +102,14 @@ def new_client(app) -> TestClient:
     return TestClient(app)
 
 
-def login(c: TestClient, email: str, password: str = "test-password-123456") -> dict:
+def login(c: TestClient, email: str, password: str = TEST_PASSWORD) -> dict:
     r = c.post("/api/v1/auth/login", json={"email": email, "password": password, "device_label": "pytest"})
     assert r.status_code == 200, r.text
     c.headers["x-csrf-token"] = c.cookies["dv_csrf"]
     return r.json()
 
 
-def seed_operator(email: str = "ops@platform.test", password: str = "test-password-123456") -> str:
+def seed_operator(email: str = "ops@platform.test", password: str = TEST_PASSWORD) -> str:
     from app.db import SessionLocal
     from app.models import User
     from app.security import hash_password
@@ -138,14 +147,14 @@ def make_tenant(app, slug: str, admin_email: str, name: str) -> tuple[TestClient
     admin = new_client(app)
     r = admin.post(
         "/api/v1/auth/invitations/redeem",
-        json={"token": token, "password": "test-password-123456", "display_name": f"{slug} admin"},
+        json={"token": token, "password": TEST_PASSWORD, "display_name": f"{slug} admin"},
     )
     assert r.status_code == 200, r.text
     admin.headers["x-csrf-token"] = admin.cookies["dv_csrf"]
     return admin, body["tenant"]["id"], admin_email
 
 
-def invite_member(admin: TestClient, tenant_id: str, email: str, role: str = "member", password: str = "test-password-123456") -> TestClient:
+def invite_member(admin: TestClient, tenant_id: str, email: str, role: str = "member", password: str = TEST_PASSWORD) -> TestClient:
     r = admin.post(
         f"/api/v1/tenants/{tenant_id}/admin/invitations",
         json={"email": email, "role": role, "display_name": email.split("@")[0]},

@@ -44,7 +44,7 @@ docker compose up -d --build
 docker compose exec api python -m app.seed     # demo data only, never in production
 ```
 
-Open <http://localhost:8080>. Demo accounts (password `dev-password-123456`):
+Open <http://localhost:8080>. Demo accounts (password = the `SEED_PASSWORD` you set in `.env`):
 
 | Account | Role |
 |---|---|

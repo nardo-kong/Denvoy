@@ -22,6 +22,10 @@ This is a prototype security baseline, not a certification. P0 data is synthetic
 
 ## Implemented controls
 
+- No real credentials are committed. `.env` is ignored; `.env.example` contains
+  empty placeholders; demo passwords come from the local `.env` only; test
+  credentials are generated per run.
+
 - Argon2id password hashing (m=64 MiB, t=3, p=4); identical error and timing path
   for unknown accounts; login/redeem/reset rate limits per IP.
 - One-time invitation and reset tokens: 32 random bytes, stored as SHA-256,

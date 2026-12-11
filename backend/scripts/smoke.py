@@ -1,12 +1,16 @@
 """End-to-end smoke test against a running API. Usage: python -m scripts.smoke http://127.0.0.1:8000"""
 from __future__ import annotations
 
+import os
 import sys
 import uuid
 
 import httpx
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+PASSWORD = os.environ.get("SEED_PASSWORD", "")
+if not PASSWORD:
+    raise SystemExit("SEED_PASSWORD must be set (demo account password)")
 
 
 def client_for(email: str, password: str) -> httpx.Client:
@@ -18,7 +22,7 @@ def client_for(email: str, password: str) -> httpx.Client:
 
 
 def main() -> None:
-    bride = client_for("bride@example.test", "dev-password-123456")
+    bride = client_for("bride@example.test", PASSWORD)
     me = bride.get("/api/v1/me").json()
     hotel = next(t for t in me["tenants"] if t["slug"] == "wm-hotel")
     tenant_id = hotel["id"]
