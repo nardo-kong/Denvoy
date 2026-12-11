@@ -30,7 +30,19 @@ tailscale serve status
 
 Then set `PUBLIC_ORIGIN` and `TRUSTED_ORIGINS` to the `https://…ts.net` origin and
 `COOKIE_SECURE=true`, recreate the API container, and log in from any tailnet
-device. Keep `tailscale funnel` off unless a public demo is explicitly approved.
+device.
+
+### Public demo via Funnel (explicit approval only)
+
+```bash
+sudo tailscale funnel --bg --https=443 http://127.0.0.1:8080
+tailscale funnel status
+# disable: sudo tailscale funnel --https=443 off
+```
+
+Funnel exposes the same HTTPS URL to the whole internet. Anyone with the URL can
+log in with the seeded demo accounts — the seeded admin included. Only synthetic
+data may be present; never enable Funnel against a tenant with real users.
 
 ## Health
 
