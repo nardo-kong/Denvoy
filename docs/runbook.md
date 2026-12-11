@@ -16,6 +16,22 @@ Production changes required first: `APP_ENV=production`, `COOKIE_SECURE=true`,
 `APP_SECRET_KEY` (≥32 chars) and VAPID keys. The API refuses to start with an
 insecure production configuration.
 
+## Remote access over Tailscale
+
+Compose publishes the web container on `127.0.0.1:8080` only. On a host that is on
+the tailnet (this deployment: `wmhotel`), expose it over HTTPS without touching the
+public firewall:
+
+```bash
+sudo tailscale serve --bg --https=443 http://127.0.0.1:8080
+tailscale serve status
+# https://wmhotel.<tailnet>.ts.net -> http://127.0.0.1:8080
+```
+
+Then set `PUBLIC_ORIGIN` and `TRUSTED_ORIGINS` to the `https://…ts.net` origin and
+`COOKIE_SECURE=true`, recreate the API container, and log in from any tailnet
+device. Keep `tailscale funnel` off unless a public demo is explicitly approved.
+
 ## Health
 
 ```bash
