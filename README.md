@@ -70,11 +70,21 @@ API docs (non-production): <http://localhost:8080/api/docs>.
 Integration tests run against real PostgreSQL, never SQLite:
 
 ```bash
-docker compose exec api pip install -r /app/requirements-dev.txt   # not in the runtime image
-docker compose exec api pytest -q
+make test
 ```
 
-Or use the dev container flow documented in `docs/runbook.md`. Current suite: 17 tests covering auth,
+The target starts a one-off `python:3.12-slim` container on the Compose network,
+installs the locked runtime + dev requirements and runs `pytest` against the
+Compose PostgreSQL instance. No test ever points at the production database.
+
+Without `make`, run the same thing directly (bash/zsh, from the repo root):
+
+```bash
+set -a; . ./.env; set +a
+docker run --rm --network denvoy_default -v "$PWD":/repo -w /repo/backend \
+  -e TEST_DATABASE_URL="postgresql+psycopg://$POSTGRES_USER:$POSTGRES_PASSWORD@db:5432/messenger_test" \
+  python:3.12-slim sh -c "python -m venv /tmp/v && /tmp/v/bin/pip install -q -r requirements.txt -r requirements-dev.txt && /tmp/v/bin/pytest -q"
+``` Current suite: 17 tests covering auth,
 CSRF, tenant isolation, invitation binding, canonical DMs, idempotent and concurrent sends, group
 history boundaries, member removal, read cursors, pagination, mention validation, agent credentials,
 signed webhook delivery, credential revocation and WebSocket handshake.
