@@ -23,6 +23,7 @@ import type {
 
 type View = "chats" | "contacts" | "profile" | "admin";
 const STORAGE_TENANT = "dv_tenant";
+const AUTH_EPOCH = "dv_auth_epoch";
 
 function inviteFromUrl(key: "invite" | "reset"): string | null {
   return new URLSearchParams(location.search).get(key);
@@ -215,12 +216,24 @@ export default function App() {
     void loadMe();
     const onUnauthorized = () => {
       rt.current?.close();
+      if (meRef.current) {
+        localStorage.setItem(AUTH_EPOCH, String(Date.now()));
+        window.location.replace("/");
+        return;
+      }
       setMe(null);
       setTenant(null);
       setActive(null);
     };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === AUTH_EPOCH) window.location.reload();
+    };
     window.addEventListener("dv-unauthorized", onUnauthorized);
-    return () => window.removeEventListener("dv-unauthorized", onUnauthorized);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("dv-unauthorized", onUnauthorized);
+      window.removeEventListener("storage", onStorage);
+    };
   }, [loadMe]);
 
   // Tenant scope: load data and open realtime.
@@ -229,6 +242,10 @@ export default function App() {
     let cancelled = false;
     setActive(null);
     setMessages([]);
+    setConversations([]);
+    setContacts([]);
+    setAgents([]);
+    setSessions([]);
     setView("chats");
     void loadConversations(tenant);
     void api.contacts(tenant.id).then((r) => !cancelled && setContacts(r.items)).catch(() => undefined);
@@ -403,23 +420,32 @@ export default function App() {
     const next = me.tenants.find((x) => x.id === id);
     if (!next) return;
     localStorage.setItem(STORAGE_TENANT, id);
+    localStorage.setItem(AUTH_EPOCH, String(Date.now()));
     rt.current?.close();
-    setTenant(next);
+    window.location.replace("/");
   }
 
   async function logout() {
     await api.logout().catch(() => undefined);
     rt.current?.close();
-    setMe(null);
-    setTenant(null);
-    setActive(null);
+    localStorage.setItem(AUTH_EPOCH, String(Date.now()));
+    window.location.replace("/");
   }
 
   if (me === "loading") {
     return <div className="boot">Loading Denvoy…</div>;
   }
   if (!me) {
-    return <Login inviteToken={inviteFromUrl("invite")} resetToken={inviteFromUrl("reset")} onDone={() => void loadMe()} />;
+    return (
+      <Login
+        inviteToken={inviteFromUrl("invite")}
+        resetToken={inviteFromUrl("reset")}
+        onDone={() => {
+          localStorage.setItem(AUTH_EPOCH, String(Date.now()));
+          window.location.replace("/");
+        }}
+      />
+    );
   }
   if (!tenant) {
     return (
