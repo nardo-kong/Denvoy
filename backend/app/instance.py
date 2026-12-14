@@ -18,7 +18,9 @@ def ensure_instance_workspace(db: Session) -> Tenant:
     tenant = db.scalar(select(Tenant).where(Tenant.slug == settings.instance_slug))
     if tenant:
         return tenant
-    tenant = Tenant(slug=settings.instance_slug, name=settings.instance_name)
+    # A single workspace starts with self-service contact links; an admin can
+    # switch to admin_only in Admin -> Contacts.
+    tenant = Tenant(slug=settings.instance_slug, name=settings.instance_name, contact_policy="mutual_invite")
     db.add(tenant)
     try:
         db.flush()

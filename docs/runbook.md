@@ -178,3 +178,8 @@ must not be exposed as a multi-tenant feature.
 
 If `INSTANCE_ADMIN_EMAIL` is empty, the first registrant becomes admin: register
 the owner immediately after deployment, before sharing the URL.
+
+New single-workspace instances start with `contact_policy=mutual_invite`, so a
+member can copy the sign-up link, ask another person to register, then issue a
+one-time contact invitation. An admin can switch the workspace back to
+`admin_only` in Admin → Contacts.

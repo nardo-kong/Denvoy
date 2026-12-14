@@ -32,6 +32,7 @@ def test_public_registration_creates_one_workspace_and_admin(single):
     assert body["role"] == "admin"
     assert len(body["tenants"]) == 1
     assert body["tenants"][0]["name"] == "Main Workspace"
+    assert body["tenants"][0]["contact_policy"] == "mutual_invite"
 
     me = c.get("/api/v1/me")
     assert me.status_code == 200

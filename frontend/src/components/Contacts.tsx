@@ -33,6 +33,7 @@ export function Contacts({
   const [incoming, setIncoming] = useState<ContactRequestItem[]>([]);
   const [outgoing, setOutgoing] = useState<ContactRequestItem[]>([]);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [copiedSignup, setCopiedSignup] = useState(false);
   const [redeemCode, setRedeemCode] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -157,6 +158,19 @@ export function Contacts({
       {policy === "mutual_invite" && (
         <section className="section">
           <h3>Add a contact</h3>
+          <p className="muted small">
+            The other person must create an account on this site first. Then create a one-time
+            invitation, send it to them, and accept their request.
+          </p>
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => {
+              void navigator.clipboard?.writeText(location.origin).then(() => setCopiedSignup(true));
+            }}
+          >
+            {copiedSignup ? "Sign-up link copied" : "Copy sign-up link"}
+          </button>
           {inviteLink ? (
             <div className="secret-box">
               <p className="small">Share this one-time link with a colleague in this organisation:</p>

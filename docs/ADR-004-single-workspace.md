@@ -28,9 +28,13 @@ must be able to register themselves instead of waiting for an invitation.
 4. **Admin bootstrap.** If `INSTANCE_ADMIN_EMAIL` is configured, that email
    becomes admin on registration. If it is empty, the first registered user is
    admin; after an admin exists every later registration is a member.
-5. **Invitations remain.** Admin invitation links still work for onboarding
+5. **New workspaces allow self-service contacts.** `contact_policy` defaults to
+   `mutual_invite` for a new single workspace: a member can share a one-time
+   contact link after the other person self-registers. An admin can switch to
+   `admin_only`. Admin grants remain available.
+6. **Invitations remain.** Admin invitation links still work for onboarding
    people who should not self-register. The two entry points are compatible.
-6. **No email verification yet.** There is no SMTP dependency in the deployment;
+7. **No email verification yet.** There is no SMTP dependency in the deployment;
    this is documented as a security limitation. Public registration is not a
    replacement for a formal identity-verification policy.
 

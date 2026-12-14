@@ -15,8 +15,8 @@ Integration API, signed webhooks, a reference Echo Agent and Docker Compose depl
 - Self-registration with email and password, plus invitation links for admin-driven onboarding.
   Argon2id passwords, server sessions, CSRF and Origin checks, device session revocation and
   admin-issued password-reset links.
-- One workspace per deployment (`SINGLE_TENANT=true`); contacts are default-deny and granted by an admin
-  or through a one-time contact invitation when policy allows.
+- One workspace per deployment (`SINGLE_TENANT=true`); new workspaces start with `mutual_invite`
+  contact links (an admin can switch to `admin_only`).
 - Direct and group conversations, membership epochs (history visible only from join), owner transfer,
   mute/archive preferences, structured mentions, quotes, read cursors, unread counts.
 - Message send with per-conversation `seq`, idempotency by `client_message_id`, optimistic UI with
@@ -73,8 +73,9 @@ API docs (non-production): <http://localhost:8080/api/docs>.
    password (12+ characters). The account joins the one workspace immediately.
 2. If `INSTANCE_ADMIN_EMAIL` matches this email, the account is the workspace admin; otherwise it is
    a member. The owner should register the admin email first.
-3. Admin → **Contacts → Admin → People** lists members; **Contacts** grants contact permission, or
-   the admin can switch the workspace to *Members may invite contacts directly*.
+3. In **Contacts → Add a contact**, copy the sign-up link for someone new. After they register, create
+   a one-time contact invitation and send it; they redeem it while signed in, then you accept. An
+   admin can instead grant contacts in Admin → Contacts, or switch the workspace to `admin_only`.
 4. Users sign in, open **Contacts**, choose **Message**, or create a group.
 
 No SQL, curl, API calls, tenant switching or Platform console are needed. The internal `tenant_id`
