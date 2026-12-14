@@ -16,7 +16,7 @@ Nothing here is approved for real customer data or as a WhatsApp replacement.
 |---|---|---|
 | Backend integration, isolated DB | `make test` (project `denvoy-test`, tmpfs, `messenger_test`) | **28 passed** in 24.56 s |
 | Backend, existing dev DB | `docker exec … .venv/bin/pytest -q` | 28 passed |
-| Playwright, 4 browser contexts, public HTTPS | `make e2e` | **1 passed** in 21.1 s |
+| Playwright, multi-context, public HTTPS | `make e2e` | **2 passed** in 34.7 s |
 | Screenshots | `docs/qa/gate-a-{360,390,768,1024,1440,desktop,mobile}.png` | captured from the passing run |
 | Migration | `alembic current` in container | `393f2031bbfe (head)` |
 | Health | `curl --resolve … /health/ready` | `{"status":"ready","migration":"393f2031bbfe"}` |
@@ -42,7 +42,7 @@ scope is listed as PARTIAL.
 | A03 | PASS | `test_existing_account_can_accept_second_tenant_invitation`; no password overwrite; disabled-member policy test |
 | A04 | PARTIAL | reset token single-use/expiry and old-session revocation tested; no automated cross-device logout-failure test; cross-tenant admin reset is blocked with 409 pending product policy |
 | A05 | PASS | Playwright Admin → Contacts grant UI; pytest negative ordinary-user/foreign-admin paths; no UUID typed |
-| A06 | PARTIAL | backend mutual-invite request/accept/reject/cancel/expiry tests; contact UI exists but is not in the Playwright run |
+| A06 | PASS | Playwright mutual-invite flow: A creates link, B redeems, A accepts, DM delivered; backend reject/cancel/expiry/policy-switch tests |
 | A07 | PASS | Playwright A→B DM in both contexts without reload; `test_dm_creation_is_canonical_and_idempotent` |
 | A08 | PARTIAL | Playwright sends/receives basic messages; backend tests cover blank/overlong/mention/idempotency; 20-message bilingual/IME case not automated |
 | A09 | PARTIAL | `test_read_state_is_monotonic_and_unread`; Playwright DM peer "Read" flag; background/two-device/read-old-message cases not run |
@@ -100,7 +100,7 @@ availability, not passed.
 
 ## Remaining Gate A work before sign-off
 
-1. A06 contact-invite UI E2E; A08 20-message/IME; A09 two-device/background read.
+1. A08 20-message/IME; A09 two-device/background read.
 2. A11/A12 fault injection (ACK drop, forced seq gap, reorder) and A13/A14 WS
    revocation and 100-way race.
 3. A16 full group lifecycle and 50-member limit; A18 >50 chats and scroll.

@@ -13,7 +13,7 @@ project `denvoy-test`) and never touches the live Compose database.
 | Layer | Command | Current |
 |---|---|---|
 | Backend integration (real PostgreSQL) | `make test` | 28 tests, 24.56 s |
-| Playwright multi-context E2E | `make e2e` | 1 passed, 21.1 s; onboarding/contact/DM/group/archive/mute/cross-tab |
+| Playwright multi-context E2E | `make e2e` | 2 passed, 34.7 s; onboarding/contact/DM/group/archive/mute/cross-tab + mutual contact invite |
 | API smoke | `make smoke` (after `make seed`) | demo data only |
 | Load | not implemented | NOT RUN |
 | Fault injection | not implemented | NOT RUN |
@@ -30,7 +30,7 @@ project `denvoy-test`) and never touches the live Compose database.
 | A03 | `test_existing_account_can_accept_second_tenant_invitation` |
 | A04 | session revocation pytest + manual reset flow (partial) |
 | A05 | admin members/grants pytest + Playwright grant UI |
-| A06 | `test_mutual_contact_invite_flow_and_policy`; UI flow not in Playwright |
+| A06 | Playwright mutual contact invite/redeem/accept/DM; backend reject/cancel/expiry/policy switch |
 | A07 | Playwright direct chat |
 | A08 | pytest message/mention tests; Playwright composer |
 | A09 | `test_read_state_is_monotonic_and_unread` (UI read evidence partial) |

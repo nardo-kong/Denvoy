@@ -177,3 +177,60 @@ test("new accounts, contacts, direct chat and group chat through the UI", async 
   await bCtx.close();
   await cCtx.close();
 });
+
+test("mutual contact invitation creates a contact without an admin grant", async ({ browser }) => {
+  const slug = `mutual-${suffix}`;
+  const adminEmail = `admin@${slug}.test`;
+  const aEmail = `alice@${slug}.test`;
+  const bEmail = `bob@${slug}.test`;
+
+  const operatorCtx = await browser.newContext();
+  const adminCtx = await browser.newContext();
+  const aCtx = await browser.newContext();
+  const bCtx = await browser.newContext();
+  const operator = await operatorCtx.newPage();
+  await login(operator, OPERATOR_EMAIL, PASSWORD, false);
+  await operator.locator('input[placeholder="slug (lowercase, e.g. harbour-hotel)"]').fill(slug);
+  await operator.locator('input[placeholder="Organisation name"]').fill("Mutual Contacts");
+  await operator.locator('input[placeholder="First admin email"]').fill(adminEmail);
+  await operator.getByRole("button", { name: "Create organisation" }).click();
+  const adminInviteLink = (await operator.locator(".secret-box code").first().textContent())!.trim();
+
+  const admin = await adminCtx.newPage();
+  await redeem(admin, adminInviteLink, "Mutual Admin");
+  await tab(admin, "Contacts").click();
+  await admin.getByRole("button", { name: "Admin", exact: true }).click();
+  const inviteA = await adminInvite(admin, aEmail);
+  const inviteB = await adminInvite(admin, bEmail);
+
+  // Set the policy before A/B register so their tenant state carries it.
+  await admin.locator(".admin-tabs").getByRole("button", { name: "Contacts", exact: true }).click();
+  const policy = admin.locator("section", { hasText: "Contact policy" }).locator("select");
+  await policy.selectOption("mutual_invite");
+  await expect(admin.getByText("Policy updated")).toBeVisible();
+
+  const a = await aCtx.newPage();
+  const b = await bCtx.newPage();
+  await redeem(a, inviteA, "Alice Mutual");
+  await redeem(b, inviteB, "Bob Mutual");
+
+  await tab(a, "Contacts").click();
+  await a.getByRole("button", { name: "Create a contact invitation" }).click();
+  const contactLink = (await a.locator(".secret-box code").first().textContent())!.trim();
+  const contactCode = new URL(contactLink).searchParams.get("contact")!;
+
+  await tab(b, "Contacts").click();
+  await b.locator('input[placeholder="Or paste a contact invitation code"]').fill(contactCode);
+  await b.getByRole("button", { name: "Redeem", exact: true }).click();
+
+  await expect(a.locator(".contact-row", { hasText: "Bob Mutual" })).toBeVisible();
+  await a.getByRole("button", { name: "Accept", exact: true }).click();
+  const bRow = a.locator(".contact-row", { hasText: "Bob Mutual" });
+  await expect(bRow).toBeVisible();
+  await bRow.getByRole("button", { name: "Message" }).click();
+  await a.locator(".composer textarea").fill("Mutual hello");
+  await a.getByRole("button", { name: "Send" }).click();
+  await tab(b, "Chats").click();
+  await b.locator(".conv-row", { hasText: "Alice Mutual" }).click();
+  await expect(b.locator(".bubble p", { hasText: "Mutual hello" })).toBeVisible();
+});

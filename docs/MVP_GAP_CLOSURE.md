@@ -16,7 +16,7 @@ marked PARTIAL/NOT RUN below still block formal sign-off. Gate B/C are NOT START
 | MVP-02 existing account joins another tenant | PASS | `test_existing_account_can_accept_second_tenant_invitation`; no password overwrite |
 | MVP-03 Admin member UI | PASS | Members/invite/revoke/disable/reset via Admin → People; Playwright invitation flow; pytest contracts |
 | MVP-04 Admin contacts UI | PASS | Playwright member pickers + grant; pytest ordinary-user/foreign-admin denial |
-| MVP-05 self-service contact invites | PARTIAL | backend request/accept/reject/cancel/expiry tests; contact UI not in Playwright |
+| MVP-05 self-service contact invites | PASS | Playwright A creates link, B redeems, A accepts, DM delivered; backend reject/cancel/expiry/policy-switch |
 | MVP-06 contact refresh | PASS | `contact.changed` WS + refetch; Playwright sees contacts after grants |
 | MVP-07 auth token safety | PARTIAL | row locks, 20-way concurrent redeem, single-use; log/referrer redaction reviewed, not scanned |
 | MVP-08 account/session isolation | PARTIAL | cross-tab sign-out/account switch scripted and passing; logout network-failure path not changed/tested |
