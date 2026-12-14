@@ -1,3 +1,7 @@
+// Single-workspace is the product default; set E2E_SINGLE_TENANT=false to run
+// the legacy multi-tenant specs against a multi-tenant deployment.
+process.env.E2E_SINGLE_TENANT ??= "true";
+
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({

@@ -825,6 +825,8 @@ def create_tenant(
 ) -> dict:
     if not user.is_platform_operator:
         raise ApiError(403, "forbidden", "Platform operator only")
+    if settings.single_tenant:
+        raise ApiError(403, "single_tenant_instance", "This deployment has exactly one workspace")
     if db.scalar(select(Tenant).where(Tenant.slug == payload.slug)):
         raise ApiError(409, "slug_taken", "Tenant slug already exists")
     tenant = Tenant(slug=payload.slug, name=payload.name)

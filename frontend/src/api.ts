@@ -9,6 +9,7 @@ import type {
   InvitePreview,
   Me,
   Member,
+  PublicConfig,
   Message,
   SessionInfo,
   Tenant,
@@ -50,6 +51,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   me: () => request<Me>("/me"),
+  publicConfig: () => request<PublicConfig>("/auth/config"),
+  register: (email: string, password: string, displayName: string) =>
+    request<{ user: { display_name: string }; session_id: string }>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email,
+        password,
+        display_name: displayName,
+        device_label: navigator.userAgent.slice(0, 80),
+      }),
+    }),
   login: (email: string, password: string) =>
     request<{ user: { display_name: string }; session_id: string }>("/auth/login", {
       method: "POST",

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../api";
-import type { InvitePreview } from "../types";
+import type { InvitePreview, PublicConfig } from "../types";
 
 function extractToken(input: string): string {
   const value = input.trim();
@@ -24,7 +24,8 @@ export function Login({
   resetToken: string | null;
   onDone: () => void;
 }) {
-  const [mode, setMode] = useState<"login" | "invite">(inviteToken ? "invite" : "login");
+  const [mode, setMode] = useState<"login" | "register" | "invite">(inviteToken ? "invite" : "login");
+  const [config, setConfig] = useState<PublicConfig | null>(null);
   const [token, setToken] = useState(inviteToken ? extractToken(inviteToken) : "");
   const [tokenInput, setTokenInput] = useState(inviteToken ?? "");
   const [preview, setPreview] = useState<InvitePreview | null>(null);
@@ -34,6 +35,17 @@ export function Login({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .publicConfig()
+      .then((c) => !cancelled && setConfig(c))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!token || resetToken) return;
@@ -56,6 +68,7 @@ export function Login({
     try {
       if (resetToken) await api.reset(resetToken, password);
       else if (mode === "invite") await api.redeem(token, password, name || undefined);
+      else if (mode === "register") await api.register(email, password, name);
       else await api.login(email, password);
       onDone();
     } catch (err) {
@@ -73,6 +86,8 @@ export function Login({
   }
 
   const showingInvite = mode === "invite" && !resetToken;
+  const showingRegister = mode === "register" && !resetToken;
+  const canRegister = config?.single_tenant && config.allow_public_signup;
 
   return (
     <div className="login-screen">
@@ -80,17 +95,25 @@ export function Login({
         <div className="brand-mark" aria-hidden>
           <span />
         </div>
-        <h1>Denvoy</h1>
+        <h1>{config?.instance_name || "Denvoy"}</h1>
         <p>Private conversations with the people — and agents — you trust.</p>
         <ul>
-          <li>Invite-only, tenant-isolated messaging</li>
+          <li>{config?.single_tenant ? "One workspace per deployment" : "Invite-only, tenant-isolated messaging"}</li>
           <li>Agents join as named participants</li>
           <li>Works as an installable web app</li>
         </ul>
       </div>
 
       <form className="login-card" onSubmit={submit}>
-        <h2>{resetToken ? "Set a new password" : showingInvite ? "Accept your invitation" : "Sign in"}</h2>
+        <h2>
+          {resetToken
+            ? "Set a new password"
+            : showingInvite
+              ? "Accept your invitation"
+              : showingRegister
+                ? "Create your account"
+                : "Sign in"}
+        </h2>
 
         {resetToken ? (
           <p className="muted">Choose a new password. All existing sessions will be signed out.</p>
@@ -140,13 +163,25 @@ export function Login({
           </>
         ) : (
           <>
+            {showingRegister && (
+              <label>
+                Display name
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  autoComplete="name"
+                  maxLength={120}
+                  required
+                />
+              </label>
+            )}
             <label>
               Email
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                autoComplete="username"
+                autoComplete={showingRegister ? "email" : "username"}
                 required
               />
             </label>
@@ -155,19 +190,23 @@ export function Login({
 
         {(!showingInvite || preview) && (
           <label>
-            {showingInvite || resetToken ? "New password" : "Password"}
+            {showingInvite || resetToken || showingRegister ? "New password" : "Password"}
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              autoComplete={showingInvite || resetToken ? "new-password" : "current-password"}
-              minLength={showingInvite || resetToken ? 12 : 1}
+              autoComplete={showingInvite || resetToken || showingRegister ? "new-password" : "current-password"}
+              minLength={showingInvite || resetToken || showingRegister ? 12 : 1}
               required
             />
           </label>
         )}
 
-        {error && <div className="form-error" role="alert">{error}</div>}
+        {error && (
+          <div className="form-error" role="alert">
+            {error}
+          </div>
+        )}
 
         {(!showingInvite || preview) && (
           <button className="primary" disabled={busy} type="submit">
@@ -177,16 +216,32 @@ export function Login({
                 ? "Set new password"
                 : showingInvite
                   ? "Set password & sign in"
-                  : "Sign in"}
+                  : showingRegister
+                    ? "Create account"
+                    : "Sign in"}
           </button>
         )}
 
         {!showingInvite && !resetToken && (
           <>
+            {canRegister && mode === "login" && (
+              <button type="button" className="link" onClick={() => setMode("register")}>
+                Create an account
+              </button>
+            )}
+            {showingRegister && (
+              <button type="button" className="link" onClick={() => setMode("login")}>
+                Back to sign in
+              </button>
+            )}
             <button type="button" className="link" onClick={() => setMode("invite")}>
               I have an invitation
             </button>
-            <p className="muted small">Accounts are created by invitation from your organisation admin.</p>
+            <p className="muted small">
+              {config?.single_tenant
+                ? "Your account is created instantly. Ask an admin to add you to a conversation."
+                : "Accounts are created by invitation from your organisation admin."}
+            </p>
           </>
         )}
         {showingInvite && !inviteToken && (

@@ -1,8 +1,8 @@
 # Denvoy — Agent Messenger (P0 prototype)
 
-Denvoy is a self-hosted, invite-only messaging PWA for people and named AI agents. It is an independent
-product: it does not read or write Elli / SF business databases, and it does not depend on paid chat,
-push or identity SaaS.
+Denvoy is a self-hosted, single-workspace messaging PWA for people and named AI agents. One deployment
+serves one customer; multiple customers use separate deployments. It does not read or write Elli / SF
+business databases, and it does not depend on paid chat, push or identity SaaS.
 
 This repository contains a runnable P0 slice: web client, API, realtime gateway, durable outbox, Agent
 Integration API, signed webhooks, a reference Echo Agent and Docker Compose deployment.
@@ -12,9 +12,11 @@ Integration API, signed webhooks, a reference Echo Agent and Docker Compose depl
 
 ## What works today
 
-- Invitation-only accounts (one-time hashed tokens), Argon2id passwords, server sessions, CSRF and
-  Origin checks, device session revocation, admin-issued password-reset links.
-- Tenants with hard data isolation; contacts are default-deny and granted by an admin.
+- Self-registration with email and password, plus invitation links for admin-driven onboarding.
+  Argon2id passwords, server sessions, CSRF and Origin checks, device session revocation and
+  admin-issued password-reset links.
+- One workspace per deployment (`SINGLE_TENANT=true`); contacts are default-deny and granted by an admin
+  or through a one-time contact invitation when policy allows.
 - Direct and group conversations, membership epochs (history visible only from join), owner transfer,
   mute/archive preferences, structured mentions, quotes, read cursors, unread counts.
 - Message send with per-conversation `seq`, idempotency by `client_message_id`, optimistic UI with
@@ -65,25 +67,26 @@ docker compose exec api python -m scripts.echo_demo http://web   # @Echo Agent i
 
 API docs (non-production): <http://localhost:8080/api/docs>.
 
-### Onboarding a real new user (no seed data)
+### Onboarding a real new user
 
-1. Sign in as the platform operator (`ops@example.com` in the demo seed).
-2. With no tenant membership, the operator lands on **Platform → Create organisation**.
-   Enter a slug, name and the first admin's email; copy the one-time invitation link.
-3. The first admin opens the link, sets a name and password, and lands in the new tenant.
-4. Admin → **Contacts → Admin → People**: invite members, then **Contacts** to approve
-   contact grants (or switch the tenant policy to *Members may invite contacts directly*).
-5. Users sign in, open **Contacts**, and start a direct or group chat.
+1. Open the deployment URL and choose **Create an account**. Enter a display name, email and
+   password (12+ characters). The account joins the one workspace immediately.
+2. If `INSTANCE_ADMIN_EMAIL` matches this email, the account is the workspace admin; otherwise it is
+   a member. The owner should register the admin email first.
+3. Admin → **Contacts → Admin → People** lists members; **Contacts** grants contact permission, or
+   the admin can switch the workspace to *Members may invite contacts directly*.
+4. Users sign in, open **Contacts**, choose **Message**, or create a group.
 
-No SQL, curl or API calls are needed for this flow.
+No SQL, curl, API calls, tenant switching or Platform console are needed. The internal `tenant_id`
+column is a storage boundary for the single workspace, not a user-facing feature.
 
 ## Tests
 
 Integration tests run against real PostgreSQL, never SQLite:
 
 ```bash
-make test        # isolated tmpfs PostgreSQL (project denvoy-test), 28 tests
-make e2e         # Playwright, multi-context, against the configured HTTPS URL
+make test        # isolated tmpfs PostgreSQL (project denvoy-test), 34 tests
+make e2e         # Playwright; single-tenant is the default (E2E_SINGLE_TENANT=false for legacy multi-tenant)
 ```
 
 `make test` starts a disposable, passwordless PostgreSQL in the separate
@@ -101,7 +104,7 @@ docker run --rm --network denvoy-test_default -v "$PWD":/repo -w /repo/backend \
 docker compose -p denvoy-test -f docker-compose.test.yml down -v
 ```
 
-Current suite: 28 tests covering auth,
+Current suite: 34 tests covering auth,
 CSRF, tenant isolation, invitation binding, canonical DMs, idempotent and concurrent sends, group
 history boundaries, member removal, read cursors, pagination, mention validation, agent credentials,
 signed webhook delivery, credential revocation and WebSocket handshake.
@@ -122,7 +125,7 @@ Rules kept deliberately:
 
 - Postgres is authoritative; NOTIFY carries IDs only and is never the queue.
 - Messages are committed together with outbox rows; ACK means “persisted”.
-- Tenants are separated by `tenant_id` on every scoped table and re-checked in the service layer.
+- One workspace per deployment; `tenant_id` remains an internal scoped boundary and is re-checked in the service layer. Multiple customers use separate deployments.
 - Agents use their own credentials and grants; they never use human sessions or the database.
 
 ## Repository layout
@@ -154,7 +157,7 @@ See [docs/security.md](docs/security.md) for the threat model and remaining gaps
 
 - Attachments/images, rich cards and action buttons are P1 and not implemented.
 - Archive/mute controls exist; group details cover rename/add/remove/owner transfer/leave.
-- Self-service contact invitations are opt-in per tenant (`mutual_invite` policy).
+- Self-service contact invitations are opt-in per workspace (`mutual_invite` policy).
 - Real-device push (iOS 16.4+ Home Screen, Android Chrome) has not been exercised in this environment.
 - The full Traditional Chinese/English switcher is not implemented yet.
 - Load targets (100 WS connections, 20 msg/s, 100k messages) are not yet measured.

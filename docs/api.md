@@ -13,7 +13,8 @@ tokens. Errors are:
 
 | Method / path | Purpose |
 |---|---|
-| `POST /auth/invitations/redeem` | one-time invite → account + session |
+| `GET /auth/config` | public single-tenant / signup policy |
+| `POST /auth/register` | public self-registration → account + session |
 | `POST /auth/login`, `/auth/logout`, `/auth/reset` | session flows |
 | `GET /me`, `/me/tenants`, `/me/sessions` | identity and devices |
 | `GET /auth/invitations/{token}` | non-sensitive invite preview |
@@ -36,7 +37,7 @@ tokens. Errors are:
 | `POST /tenants/{t}/contact-invites/redeem` | create a pending contact request |
 | `GET /tenants/{t}/contact-requests` | own incoming/outgoing requests |
 | `POST /tenants/{t}/contact-requests/{id}/accept|reject|cancel` | request transition, atomic grant |
-| `GET/POST /platform/tenants` | platform operator creates tenants + first admin invite |
+| `GET/POST /platform/tenants` | legacy multi-tenant only; 403 when `SINGLE_TENANT=true` |
 
 Message responses use `seq` as a decimal string to avoid JS precision loss.
 

@@ -157,3 +157,24 @@ container, producing `e2e/results/` and `docs/qa/gate-a-*.png`.
 
 No seeded accounts, SQL, curl or direct API calls are required for this path.
 Do not use the public Funnel URL with real customer data.
+
+## Single-workspace deployment
+
+Each customer gets its own server, database and deployment. Set at minimum:
+
+```dotenv
+SINGLE_TENANT=true
+INSTANCE_SLUG=main
+INSTANCE_NAME="Customer Name"
+INSTANCE_ADMIN_EMAIL=owner@customer.example
+ALLOW_PUBLIC_SIGNUP=true
+```
+
+The API creates the workspace on startup if it does not exist. The owner
+registers with `INSTANCE_ADMIN_EMAIL` and becomes admin; later registrations are
+members. There is no tenant switch or Platform console. Do not run `app.seed`
+on a customer deployment. The internal `tenants` row is the one workspace and
+must not be exposed as a multi-tenant feature.
+
+If `INSTANCE_ADMIN_EMAIL` is empty, the first registrant becomes admin: register
+the owner immediately after deployment, before sharing the URL.

@@ -45,6 +45,7 @@ e2e:
 	@set -a; . ./.env; set +a; \
 	docker run --rm --network $(NETWORK) -v "$$(pwd)":/repo -w /repo/e2e \
 	  -e E2E_SEED_PASSWORD="$${SEED_PASSWORD}" \
+	  -e E2E_SINGLE_TENANT="$${E2E_SINGLE_TENANT:-true}" \
 	  -e PLAYWRIGHT_BASE_URL="$${E2E_BASE_URL:-https://wmhotel.tail05ae80.ts.net}" \
 	  node:22-bookworm sh -c "npm install --no-audit --no-fund && npx playwright install --with-deps chromium && npx playwright test"
 

@@ -558,7 +558,7 @@ export default function App() {
     );
   }
   if (!tenant) {
-    if (me.is_platform_operator) {
+    if (me.is_platform_operator && !me.single_tenant) {
       return (
         <div className="list-pane wide">
           <div className="pane-head">

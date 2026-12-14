@@ -56,21 +56,28 @@ export function Profile({
         </div>
       </section>
 
-      {me.is_platform_operator && <PlatformSection />}
+      {!me.single_tenant && me.is_platform_operator && <PlatformSection />}
 
-      <section className="section">
-        <h3>Organisation</h3>
-        <select value={tenant.id} onChange={(e) => onSwitchTenant(e.target.value)} aria-label="Switch tenant">
-          {tenants.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name} ({t.role})
-            </option>
-          ))}
-        </select>
-        <p className="muted small">
-          Each organisation is isolated. Switching closes the current connection and reloads your data.
-        </p>
-      </section>
+      {me.single_tenant ? (
+        <section className="section">
+          <h3>Workspace</h3>
+          <p className="small">{tenant.name}</p>
+        </section>
+      ) : (
+        <section className="section">
+          <h3>Organisation</h3>
+          <select value={tenant.id} onChange={(e) => onSwitchTenant(e.target.value)} aria-label="Switch tenant">
+            {tenants.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} ({t.role})
+              </option>
+            ))}
+          </select>
+          <p className="muted small">
+            Each organisation is isolated. Switching closes the current connection and reloads your data.
+          </p>
+        </section>
+      )}
 
       <section className="section">
         <h3>Notifications</h3>

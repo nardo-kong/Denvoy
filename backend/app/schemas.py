@@ -30,6 +30,13 @@ class LoginIn(BaseModel):
     device_label: str | None = Field(default=None, max_length=120)
 
 
+class RegisterIn(BaseModel):
+    email: Email
+    password: str = Field(min_length=12, max_length=256)
+    display_name: str = Field(min_length=1, max_length=120)
+    device_label: str | None = Field(default=None, max_length=120)
+
+
 class ResetIn(BaseModel):
     token: str = Field(min_length=16, max_length=200)
     new_password: str = Field(min_length=12, max_length=256)

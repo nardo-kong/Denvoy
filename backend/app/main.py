@@ -14,6 +14,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from .config import settings
 from .db import SessionLocal
 from .errors import ApiError, api_error_handler, error_body
+from .instance import ensure_instance_workspace
 from .realtime import hub, start_listener
 from .routers import admin, agent_api, auth, contacts_api, conversations, push
 from .routers import realtime as realtime_router
@@ -70,6 +71,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.validate_runtime()
+    if settings.single_tenant:
+        db = SessionLocal()
+        try:
+            ensure_instance_workspace(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception("could not initialise the instance workspace")
+        finally:
+            db.close()
     hub.bind_loop(asyncio.get_running_loop())
     stop, thread = start_listener()
     log.info("api started env=%s", settings.app_env)

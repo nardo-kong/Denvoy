@@ -5,6 +5,29 @@ Environment: Linux 2 vCPU / 7 GB, Docker 29.1.3, Compose 2.40.3, PostgreSQL 17,
 Python 3.12, Node 22. Public test URL: `https://wmhotel.tail05ae80.ts.net`
 (Tailscale Funnel, synthetic data only).
 
+## 2026-12-14 architecture change — single workspace + self-registration (issue #1)
+
+Product direction changed: one deployment = one customer workspace, and users
+register themselves. Implemented and verified in this working tree:
+
+| Item | Result |
+|---|---|
+| Public registration | `POST /auth/register`; duplicate email 409, 12-char minimum, rate limited |
+| One workspace | `SINGLE_TENANT=true`; `/me` returns one workspace; agent text and tenant switch hidden |
+| Admin bootstrap | `INSTANCE_ADMIN_EMAIL` becomes admin; later registrations are members |
+| Invitation compatibility | existing invitation links still work alongside self-registration |
+| Platform console | `POST /platform/tenants` returns 403 when single-tenant |
+| Backend evidence | **34 passed** (6 new single-tenant tests; previous 28 regression tests retained) |
+| UI evidence | single-tenant Playwright: register two users → admin grants → DM, **1 passed in 14.4 s**; legacy multi-tenant tests are skipped in this mode |
+| Screenshot | `docs/qa/single-tenant-mobile.png` |
+
+Residual, documented: the internal `tenant_id`/`tenants` row remains as the
+singleton storage boundary. There is no email verification (no SMTP); public
+registration is rate-limited and can be disabled with
+`ALLOW_PUBLIC_SIGNUP=false`. This is not a formal identity-verification policy.
+The SF Agent binding flow is a separate future feature and is **not implemented**
+here.
+
 **Verdict: Gate A is NOT fully passed.** New-user onboarding, contacts, DM,
 group chat and the core reliability fixes are demonstrated through the UI, but
 several Gate A rows remain PARTIAL or NOT RUN. Gate B and Gate C are NOT STARTED.
@@ -14,9 +37,9 @@ Nothing here is approved for real customer data or as a WhatsApp replacement.
 
 | What | Command | Result |
 |---|---|---|
-| Backend integration, isolated DB | `make test` (project `denvoy-test`, tmpfs, `messenger_test`) | **28 passed** in 24.56 s |
-| Backend, existing dev DB | `docker exec … .venv/bin/pytest -q` | 28 passed |
-| Playwright, multi-context, public HTTPS | `make e2e` | **2 passed** in 34.7 s |
+| Backend integration, isolated DB | `make test` (project `denvoy-test`, tmpfs, `messenger_test`) | **34 passed** in 25.23 s |
+| Backend, existing dev DB | `docker exec … .venv/bin/pytest -q` | 34 passed |
+| Playwright, single-tenant public HTTPS | `make e2e` (single mode) | **1 passed** in 14.4 s; legacy multi-tenant tests skipped |
 | Screenshots | `docs/qa/gate-a-{360,390,768,1024,1440,desktop,mobile}.png` | captured from the passing run |
 | Migration | `alembic current` in container | `393f2031bbfe (head)` |
 | Health | `curl --resolve … /health/ready` | `{"status":"ready","migration":"393f2031bbfe"}` |
@@ -111,7 +134,7 @@ availability, not passed.
 
 ```bash
 cd /home/nardo/Projects/Denvoy
-make test                 # 28 passed, isolated tmpfs PostgreSQL
+make test                 # 34 passed, isolated tmpfs PostgreSQL
 make e2e                  # Playwright, requires E2E_SEED_PASSWORD and HTTPS URL
 docker compose exec -T api alembic current
 curl -s https://<test-host>/health/ready

@@ -54,3 +54,16 @@ This is a prototype security baseline, not a certification. P0 data is synthetic
 - The bundled Nginx terminates HTTP; production must add TLS and HSTS.
 - `psycopg` is LGPL-3.0-only — recorded for legal review.
 - No automated dependency or container scanning yet (T25 not run).
+
+## Public self-registration (single-workspace mode)
+
+`POST /auth/register` is enabled by `ALLOW_PUBLIC_SIGNUP=true` and is only
+available when `SINGLE_TENANT=true`. It creates a normal member in the one
+workspace; `INSTANCE_ADMIN_EMAIL` (or the first registrant when unset) is the
+admin bootstrap. Controls: 10 requests/minute per IP, 12-character minimum,
+Argon2id hashing, CSRF/Origin guard, duplicate-email 409 and no automatic
+password reset. There is **no email verification** because the deployment has
+no SMTP dependency; an attacker can register an address they do not own. Rate
+limits, admin/contact approval and a future verification step are the
+mitigations. Set `ALLOW_PUBLIC_SIGNUP=false` where self-registration is not
+appropriate.

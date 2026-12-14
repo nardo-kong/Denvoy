@@ -51,6 +51,8 @@ async function adminInvite(page: Page, email: string): Promise<string> {
   return token;
 }
 
+test.skip(process.env.E2E_SINGLE_TENANT === "true", "legacy multi-tenant onboarding flow");
+
 test("new accounts, contacts, direct chat and group chat through the UI", async ({ browser }) => {
   const operatorCtx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
   const adminCtx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
@@ -177,6 +179,8 @@ test("new accounts, contacts, direct chat and group chat through the UI", async 
   await bCtx.close();
   await cCtx.close();
 });
+
+test.skip(process.env.E2E_SINGLE_TENANT === "true", "legacy multi-tenant contact flow");
 
 test("mutual contact invitation creates a contact without an admin grant", async ({ browser }) => {
   const slug = `mutual-${suffix}`;

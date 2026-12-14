@@ -53,7 +53,14 @@ export type Me = {
   email: string;
   display_name: string;
   is_platform_operator: boolean;
+  single_tenant?: boolean;
   tenants: Tenant[];
+};
+
+export type PublicConfig = {
+  single_tenant: boolean;
+  allow_public_signup: boolean;
+  instance_name: string;
 };
 
 export type Member = {

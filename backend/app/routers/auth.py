@@ -10,8 +10,9 @@ from ..config import settings
 from ..db import get_db
 from ..deps import check_origin, current_login_session, current_user, limiter, rate_limit, utcnow
 from ..errors import ApiError, forbidden, not_found, unauthenticated
+from ..instance import ensure_instance_workspace
 from ..models import LoginSession, Principal, PushSubscription, Tenant, TenantMember, User
-from ..schemas import InvitationAcceptIn, LoginIn, MeOut, RedeemIn, ResetIn
+from ..schemas import InvitationAcceptIn, LoginIn, MeOut, RedeemIn, RegisterIn, ResetIn
 from ..security import (
     hash_password,
     hash_token,
@@ -24,6 +25,16 @@ from ..services.audit import audit
 from ..models import Invitation
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.get("/config")
+def public_config() -> dict:
+    """Public, non-sensitive deployment policy for the login screen."""
+    return {
+        "single_tenant": settings.single_tenant,
+        "allow_public_signup": settings.allow_public_signup,
+        "instance_name": settings.instance_name,
+    }
 
 
 def _set_auth_cookies(response: Response, session_token: str) -> None:
@@ -70,12 +81,15 @@ def issue_session(db: Session, user: User, device_label: str | None) -> tuple[st
 
 
 def _tenant_list(db: Session, user: User) -> list[dict]:
-    rows = db.execute(
+    query = (
         select(TenantMember, Tenant, Principal)
         .join(Tenant, Tenant.id == TenantMember.tenant_id)
         .join(Principal, (Principal.tenant_id == TenantMember.tenant_id) & (Principal.user_id == user.id))
         .where(TenantMember.user_id == user.id, TenantMember.status == "active", Tenant.status == "active")
-    ).all()
+    )
+    if settings.single_tenant:
+        query = query.where(Tenant.slug == settings.instance_slug)
+    rows = db.execute(query).all()
     return [
         {
             "id": t.id,
@@ -87,6 +101,14 @@ def _tenant_list(db: Session, user: User) -> list[dict]:
         }
         for m, t, p in rows
     ]
+
+
+def _require_instance_invitation(db: Session, tenant_id: str) -> None:
+    if not settings.single_tenant:
+        return
+    tenant = db.scalar(select(Tenant).where(Tenant.slug == settings.instance_slug))
+    if not tenant or tenant.id != tenant_id:
+        raise ApiError(400, "invalid_token", "This link is invalid or has expired")
 
 
 def _invitation_by_token(db: Session, token: str, purpose: str, lock: bool = False) -> Invitation:
@@ -111,6 +133,7 @@ def redeem_invitation(
     payload: RedeemIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> dict:
     inv = _invitation_by_token(db, payload.token, "invite", lock=True)
+    _require_instance_invitation(db, inv.tenant_id)
 
     user = db.scalar(select(User).where(User.normalized_email == normalize_email(inv.intended_email)))
     if user and user.password_hash:
@@ -194,6 +217,7 @@ def _mask_email(email: str) -> str:
 @router.get("/invitations/preview", dependencies=[Depends(rate_limit("invite_preview", 30, 60))])
 def preview_invitation(token: str, db: Session = Depends(get_db)) -> dict:
     inv = _invitation_by_token(db, token, "invite")
+    _require_instance_invitation(db, inv.tenant_id)
     tenant = db.get(Tenant, inv.tenant_id)
     if not tenant or tenant.status != "active":
         raise not_found()
@@ -215,6 +239,7 @@ def accept_invitation(
     db: Session = Depends(get_db),
 ) -> dict:
     inv = _invitation_by_token(db, payload.token, "invite", lock=True)
+    _require_instance_invitation(db, inv.tenant_id)
     if normalize_email(inv.intended_email) != user.normalized_email:
         raise ApiError(400, "invalid_token", "This invitation is not for the signed-in account")
     tenant = db.get(Tenant, inv.tenant_id)
@@ -265,6 +290,8 @@ def login(payload: LoginIn, request: Request, response: Response, db: Session = 
     ok = verify_password(payload.password, user.password_hash if user else None)
     if not user or not ok or user.status != "active" or not user.password_hash:
         raise ApiError(401, "invalid_credentials", "Email or password is incorrect")
+    if settings.single_tenant and not _tenant_list(db, user):
+        raise ApiError(401, "invalid_credentials", "Email or password is incorrect")
     token, session = issue_session(db, user, payload.device_label)
     db.commit()
     _set_auth_cookies(response, token)
@@ -272,6 +299,59 @@ def login(payload: LoginIn, request: Request, response: Response, db: Session = 
         "user": {"id": user.id, "email": user.normalized_email, "display_name": user.display_name},
         "tenants": _tenant_list(db, user),
         "session_id": session.id,
+    }
+
+
+@router.post("/register", status_code=201, dependencies=[Depends(check_origin), Depends(rate_limit("register", 10, 60))])
+def register(
+    payload: RegisterIn,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict:
+    if not settings.single_tenant:
+        raise ApiError(403, "registration_requires_instance", "Self-registration is only available in single-tenant mode")
+    if not settings.allow_public_signup:
+        raise ApiError(403, "registration_closed", "Self-registration is disabled for this deployment")
+
+    email = normalize_email(str(payload.email))
+    if db.scalar(select(User).where(User.normalized_email == email)):
+        raise ApiError(409, "account_exists", "An account with this email already exists")
+
+    tenant = ensure_instance_workspace(db)
+    # Serialize the first-admin decision for this deployment.
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant.id).with_for_update())
+    if not tenant:
+        raise ApiError(503, "instance_unavailable", "The workspace is not ready")
+
+    admin_exists = db.scalar(
+        select(TenantMember.id).where(
+            TenantMember.tenant_id == tenant.id,
+            TenantMember.role == "admin",
+            TenantMember.status == "active",
+        ).limit(1)
+    )
+    configured_admin = normalize_email(settings.instance_admin_email) if settings.instance_admin_email else ""
+    role = "admin" if (email == configured_admin) or (not admin_exists and not configured_admin) else "member"
+
+    user = User(
+        normalized_email=email,
+        display_name=payload.display_name.strip(),
+        password_hash=hash_password(payload.password),
+    )
+    db.add(user)
+    db.flush()
+    db.add(TenantMember(tenant_id=tenant.id, user_id=user.id, role=role, status="active"))
+    db.add(Principal(tenant_id=tenant.id, kind="human", user_id=user.id, display_name=user.display_name))
+    audit(db, tenant_id=tenant.id, actor_id=user.id, action="account.register", target_type="user", target_id=user.id, request=request)
+    token, session = issue_session(db, user, payload.device_label)
+    db.commit()
+    _set_auth_cookies(response, token)
+    return {
+        "user": {"id": user.id, "email": user.normalized_email, "display_name": user.display_name},
+        "tenants": _tenant_list(db, user),
+        "session_id": session.id,
+        "role": role,
     }
 
 
@@ -322,6 +402,7 @@ def get_me(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
         "email": user.normalized_email,
         "display_name": user.display_name,
         "is_platform_operator": user.is_platform_operator,
+        "single_tenant": settings.single_tenant,
         "tenants": _tenant_list(db, user),
     }
 

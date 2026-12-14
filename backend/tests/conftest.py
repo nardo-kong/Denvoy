@@ -33,6 +33,7 @@ os.environ.setdefault("APP_ENV", "development")
 os.environ.setdefault("TRUSTED_ORIGINS", "http://testserver,http://localhost:5173")
 os.environ.setdefault("COOKIE_SECURE", "false")
 os.environ.setdefault("WEBHOOK_ALLOW_PRIVATE", "true")
+os.environ["SINGLE_TENANT"] = "false"
 os.environ.setdefault("APP_SECRET_KEY", secrets.token_hex(32))
 
 import psycopg

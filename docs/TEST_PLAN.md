@@ -12,8 +12,8 @@ project `denvoy-test`) and never touches the live Compose database.
 
 | Layer | Command | Current |
 |---|---|---|
-| Backend integration (real PostgreSQL) | `make test` | 28 tests, 24.56 s |
-| Playwright multi-context E2E | `make e2e` | 2 passed, 34.7 s; onboarding/contact/DM/group/archive/mute/cross-tab + mutual contact invite |
+| Backend integration (real PostgreSQL) | `make test` | 34 tests, 25.23 s |
+| Playwright single-tenant E2E | `make e2e` with `E2E_SINGLE_TENANT=true` | 1 passed, 14.4 s; self-registration + admin grant + DM |
 | API smoke | `make smoke` (after `make seed`) | demo data only |
 | Load | not implemented | NOT RUN |
 | Fault injection | not implemented | NOT RUN |
@@ -24,7 +24,7 @@ project `denvoy-test`) and never touches the live Compose database.
 
 | ID | Test |
 |---|---|
-| A00 | `test_a00_guard_rejects_live_databases`; isolated `denvoy-test` run |
+| A00 | `test_a00_guard_rejects_live_databases`; isolated `denvoy-test` run; 34 total |
 | A01 | Playwright `gate-a.spec.ts` (operator → tenant → admin invite → users) |
 | A02 | 20 concurrent redeems; one success (rate-limited/duplicate attempts rejected) |
 | A03 | `test_existing_account_can_accept_second_tenant_invitation` |

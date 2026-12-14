@@ -18,6 +18,14 @@ class Settings(BaseSettings):
     app_secret_key: str = ""
     webhook_allow_private: bool = False
 
+    # One deployment = one customer workspace.  The tenants table remains the
+    # internal storage boundary, but the product exposes only this workspace.
+    single_tenant: bool = True
+    instance_slug: str = "main"
+    instance_name: str = "Denvoy"
+    instance_admin_email: str = ""
+    allow_public_signup: bool = True
+
     session_idle_days: int = 7
     session_absolute_days: int = 30
     invitation_ttl_hours: int = 48

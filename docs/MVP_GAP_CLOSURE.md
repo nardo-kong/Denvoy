@@ -54,6 +54,18 @@ marked PARTIAL/NOT RUN below still block formal sign-off. Gate B/C are NOT START
 | BUG-19 push permission gesture | PARTIAL | permission requested first; iOS device test pending |
 | BUG-20 webhook identity/context revision | PARTIAL | revision checks implemented; no replay/rebind test |
 
+## Single-workspace product change (issue #1)
+
+| Item | Status | Evidence |
+|---|---|---|
+| One workspace per deployment | PASS | `SINGLE_TENANT=true`; `/me` one workspace; Profile switch hidden; Platform create tenant 403 |
+| Public self-registration | PASS | `POST /auth/register`; Playwright register two users; 5 backend tests |
+| Admin bootstrap | PASS | `INSTANCE_ADMIN_EMAIL` / first registrant; test |
+| Invitation compatibility | PASS | existing invite tests plus 34-test regression |
+| Internal tenant_id removal | NOT DONE | deliberately retained as singleton storage boundary; separate refactor |
+| Email verification | NOT DONE | no SMTP; documented risk, rate limit + disable switch |
+| SF Agent binding | NOT STARTED | separate future issue/feature |
+
 ## Gate B / C
 
 Gate B (PWA push, load, fault injection, restore, CI, security scan) and Gate C
