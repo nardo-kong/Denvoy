@@ -1,6 +1,6 @@
 # Acceptance report — Gate A (Human Messaging MVP)
 
-Date: 2026-12-14 · Release: `v0.1.1-gate-a` (annotated tag; see `git show`)
+Date: 2026-12-14 · Release: `v0.1.2-gate-a` (annotated tag; see `git show`)
 Environment: Linux 2 vCPU / 7 GB, Docker 29.1.3, Compose 2.40.3, PostgreSQL 17,
 Python 3.12, Node 22. Public test URL: `https://wmhotel.tail05ae80.ts.net`
 (Tailscale Funnel, synthetic data only).
