@@ -3,15 +3,30 @@ from __future__ import annotations
 import os
 import secrets
 import uuid
+from urllib.parse import urlparse
 
 import pytest
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
-if not TEST_DATABASE_URL:
-    pytest.skip(
-        "TEST_DATABASE_URL must point at a disposable PostgreSQL database (real PostgreSQL, never SQLite)",
-        allow_module_level=True,
-    )
+
+
+def guard_test_database(url: str) -> None:
+    """Refuse anything that is not an explicitly disposable test database."""
+    if not url:
+        raise RuntimeError("TEST_DATABASE_URL is required; tests never fall back to a live database")
+    if os.environ.get("APP_ENV") == "production":
+        raise RuntimeError("Refusing to run tests with APP_ENV=production")
+    raw = url.replace("postgresql+psycopg://", "postgresql://")
+    parsed = urlparse(raw)
+    database = parsed.path.lstrip("/")
+    host = (parsed.hostname or "").lower()
+    if database != "messenger_test":
+        raise RuntimeError(f"Refusing destructive test run against database '{database}'; expected 'messenger_test'")
+    if "prod" in host or host not in {"db-test", "dv-postgres", "localhost", "127.0.0.1"}:
+        raise RuntimeError(f"Refusing test run against host '{host}'")
+
+
+guard_test_database(TEST_DATABASE_URL)
 
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ.setdefault("APP_ENV", "development")
@@ -36,9 +51,11 @@ TEST_PASSWORD = secrets.token_urlsafe(18)
 def _ensure_database() -> None:
     try:
         conn = psycopg.connect(ADMIN_DSN, autocommit=True)
-    except psycopg.OperationalError:
-        # Local docker-compose dev database; tests must never point at production.
-        pytest.skip("test PostgreSQL is not reachable on dv-postgres:5432")
+    except psycopg.OperationalError as exc:
+        raise RuntimeError(
+            "test PostgreSQL is not reachable; start it with "
+            "`docker compose -p denvoy-test -f docker-compose.test.yml up -d --wait`"
+        ) from exc
     with conn:
         exists = conn.execute("SELECT 1 FROM pg_database WHERE datname='messenger_test'").fetchone()
         if not exists:

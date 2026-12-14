@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
+import { AcceptInvite } from "./components/AcceptInvite";
 import { Admin } from "./components/Admin";
 import { Chats } from "./components/Chats";
 import { Contacts } from "./components/Contacts";
 import { ConversationView } from "./components/Conversation";
 import { Login } from "./components/Login";
 import { Profile } from "./components/Profile";
+import { PlatformSection } from "./components/Platform";
 import { getPushState, registerServiceWorker, enablePush, disablePush, type PushState } from "./pwa";
 import { Realtime } from "./realtime";
 import type {
@@ -29,6 +31,30 @@ function inviteFromUrl(key: "invite" | "reset"): string | null {
   return new URLSearchParams(location.search).get(key);
 }
 
+function isLocal(m: Message): boolean {
+  return m.id.startsWith("local-") || m.localStatus === "sending" || m.localStatus === "failed";
+}
+
+function maxRealSeq(messages: Message[]): number {
+  return messages.reduce((max, m) => (isLocal(m) ? max : Math.max(max, Number(m.seq) || 0)), 0);
+}
+
+function mergeMessages(prev: Message[], incoming: Message[]): Message[] {
+  const merged = [...prev];
+  for (const message of incoming) {
+    const idx = merged.findIndex(
+      (m) =>
+        m.id === message.id ||
+        (m.client_message_id === message.client_message_id && m.sender.principal_id === message.sender.principal_id)
+    );
+    if (idx >= 0) merged[idx] = message;
+    else merged.push(message);
+  }
+  const locals = merged.filter(isLocal);
+  const real = merged.filter((m) => !isLocal(m)).sort((a, b) => Number(a.seq) - Number(b.seq));
+  return [...real, ...locals];
+}
+
 export default function App() {
   const [me, setMe] = useState<Me | null | "loading">("loading");
   const [tenant, setTenant] = useState<Tenant | null>(null);
@@ -44,6 +70,12 @@ export default function App() {
   const [pushState, setPushState] = useState<PushState>("unsupported");
   const [toast, setToast] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
+  const [invite, setInvite] = useState<string | null>(inviteFromUrl("invite"));
+  const [contactInvite, setContactInvite] = useState<string | null>(
+    new URLSearchParams(location.search).get("contact")
+  );
+  const [showArchived, setShowArchived] = useState(false);
+  const [contactsVersion, setContactsVersion] = useState(0);
 
   const rt = useRef<Realtime | null>(null);
   const activeRef = useRef<string | null>(null);
@@ -116,14 +148,6 @@ export default function App() {
         setMessages(history.items);
         setHasMore(history.has_more);
         loadedConvs.current.add(id);
-        if (history.high_water_seq && Number(history.high_water_seq) > 0 && document.visibilityState === "visible") {
-          await api.readState(t.id, id, Number(history.high_water_seq)).catch(() => undefined);
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === id ? { ...c, last_read_seq: Number(history.high_water_seq), unread_count: 0 } : c
-            )
-          );
-        }
       } catch (err) {
         showToast(err instanceof ApiError ? err.message : "Could not open conversation");
       }
@@ -133,9 +157,27 @@ export default function App() {
 
   const markRead = useCallback(async (convId: string, seq: number) => {
     const t = tenantRef.current;
-    if (!t) return;
+    if (!t || !Number.isFinite(seq) || seq <= 0) return;
     await api.readState(t.id, convId, seq).catch(() => undefined);
-    setConversations((prev) => prev.map((c) => (c.id === convId ? { ...c, unread_count: 0, last_read_seq: seq } : c)));
+    setConversations((prev) =>
+      prev.map((c) => (c.id === convId ? { ...c, unread_count: 0, last_read_seq: Math.max(c.last_read_seq, seq) } : c))
+    );
+  }, []);
+
+  const syncActive = useCallback(async () => {
+    const t = tenantRef.current;
+    const id = activeRef.current;
+    if (!t || !id) return;
+    let cursor = maxRealSeq(messagesRef.current);
+    for (let page = 0; page < 5; page += 1) {
+      const data = await api.messages(t.id, id, undefined, cursor || undefined).catch(() => null);
+      if (!data || data.items.length === 0) break;
+      setMessages((prev) => mergeMessages(prev, data.items));
+      const next = maxRealSeq(data.items);
+      if (next <= cursor) break;
+      cursor = next;
+      if (!data.has_more) break;
+    }
   }, []);
 
   const onRealtimeEvent = useCallback(
@@ -147,43 +189,56 @@ export default function App() {
         const message = data.message as Message;
         const convId = message.conversation_id;
         const isActive = activeRef.current === convId;
-        setMessages((prev) => {
-          if (!isActive || prev.some((m) => m.id === message.id)) return prev;
-          return [...prev, message];
-        });
+        const before = maxRealSeq(messagesRef.current);
+        if (isActive) {
+          setMessages((prev) => mergeMessages(prev, [message]));
+          if (before > 0 && Number(message.seq) > before + 1) void syncActive();
+        }
         setConversations((prev) => {
           const idx = prev.findIndex((c) => c.id === convId);
-          const update: Partial<Conversation> = {
-            last_message: message,
-            last_activity_at: message.created_at,
-            unread_count: isActive ? 0 : undefined,
-          };
           if (idx === -1) {
             void loadConversations(t);
             return prev;
           }
           const copy = [...prev];
-          const conv = { ...copy[idx], ...update };
-          conv.unread_count = isActive ? 0 : conv.unread_count + (message.sender.principal_id === t.principal_id ? 0 : 1);
-          copy[idx] = conv;
+          const conv = copy[idx];
+          const fromMe = message.sender.principal_id === t.principal_id;
+          copy[idx] = {
+            ...conv,
+            last_message: message,
+            last_activity_at: message.created_at,
+            archived: false,
+            unread_count: isActive ? 0 : Math.max(0, Number(conv.unread_count) || 0) + (fromMe ? 0 : 1),
+          };
           copy.sort((a, b) => (a.last_activity_at < b.last_activity_at ? 1 : -1));
           return copy;
         });
-        if (isActive && message.sender.principal_id !== t.principal_id && document.visibilityState === "visible") {
-          void markRead(convId, Number(message.seq));
-        }
         if (!isActive && message.sender.principal_id !== t.principal_id && document.visibilityState === "visible") {
           showToast(`${message.sender.display_name}: ${message.content.text.slice(0, 60)}`);
         }
         return;
       }
-      if (event.type === "read.updated" && data && data.principal_id === t.principal_id) {
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === event.conversation_id
-              ? { ...c, last_read_seq: Number(data.last_read_seq), unread_count: 0 }
-              : c
-          )
+      if (event.type === "read.updated" && data) {
+        if (data.principal_id === t.principal_id) {
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === event.conversation_id
+                ? { ...c, last_read_seq: Number(data.last_read_seq), unread_count: 0 }
+                : c
+            )
+          );
+        }
+        setActive((prev) =>
+          prev && prev.id === event.conversation_id && prev.members
+            ? {
+                ...prev,
+                members: prev.members.map((m) =>
+                  m.principal_id === data.principal_id
+                    ? { ...m, last_read_seq: Number(data.last_read_seq) }
+                    : m
+                ),
+              }
+            : prev
         );
         return;
       }
@@ -196,10 +251,16 @@ export default function App() {
         }
         return;
       }
+      if (event.type === "contact.changed") {
+        setContactsVersion((v) => v + 1);
+        void api.contacts(t.id).then((r) => setContacts(r.items)).catch(() => undefined);
+        return;
+      }
       if (event.type === "conversation.updated" || event.type === "member.changed") {
         void loadConversations(t);
+        rt.current?.resync();
         const id = activeRef.current;
-        if (id && event.conversation_id === id) {
+        if (id && (event.conversation_id === id || data?.new_conversation_id === id)) {
           void api
             .conversation(t.id, id)
             .then((d) => setActive(d.conversation))
@@ -207,7 +268,7 @@ export default function App() {
         }
       }
     },
-    [loadConversations, markRead, showToast]
+    [loadConversations, showToast, syncActive]
   );
 
   // Boot: resolve session.
@@ -269,38 +330,51 @@ export default function App() {
     const timer = window.setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       void loadConversations(tenant);
-      const id = activeRef.current;
-      if (!id) return;
-      const current = messagesRef.current.filter((m) => !m.localStatus && m.seq !== "0");
-      const lastSeq = current.length ? Number(current[current.length - 1].seq) : 0;
-      try {
-        const page = await api.messages(tenant.id, id, lastSeq || undefined);
-        if (page.items.length) {
-          setMessages((prev) => {
-            const seen = new Set(prev.map((m) => m.id));
-            return [...prev, ...page.items.filter((m) => !seen.has(m.id))];
-          });
-        }
-      } catch {
-        /* the socket and next poll will retry */
-      }
+      void syncActive();
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [tenant, loadConversations]);
+  }, [tenant, loadConversations, syncActive]);
+
+  useEffect(() => {
+    if (contactInvite && me && me !== "loading" && tenant) setView("contacts");
+  }, [contactInvite, me, tenant]);
 
   // Service worker notification clicks open the conversation.
   useEffect(() => {
+    const go = (conversationId: string, tenantId?: string | null) => {
+      if (tenantId && tenantId !== tenantRef.current?.id) {
+        localStorage.setItem(STORAGE_TENANT, tenantId);
+        localStorage.setItem("dv_pending_conversation", conversationId);
+        localStorage.setItem(AUTH_EPOCH, String(Date.now()));
+        window.location.replace("/");
+        return;
+      }
+      void openConversation(conversationId);
+    };
     const handler = (e: MessageEvent) => {
-      if (e.data?.type === "notification-click" && e.data.conversationId) void openConversation(e.data.conversationId);
+      if (e.data?.type === "notification-click" && e.data.conversationId) {
+        go(e.data.conversationId, e.data.tenantId);
+      }
     };
     navigator.serviceWorker?.addEventListener("message", handler);
-    const params = new URLSearchParams(location.search);
-    const target = params.get("conversation");
-    if (target && me && me !== "loading" && tenant) {
-      void openConversation(target);
-      history.replaceState({}, "", location.pathname);
-    }
     return () => navigator.serviceWorker?.removeEventListener("message", handler);
+  }, [openConversation]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const wantedTenant = params.get("tenant");
+    const target = params.get("conversation");
+    if (wantedTenant) localStorage.setItem(STORAGE_TENANT, wantedTenant);
+    if (target) localStorage.setItem("dv_pending_conversation", target);
+    if (wantedTenant || target) history.replaceState({}, "", location.pathname);
+  }, []);
+
+  useEffect(() => {
+    if (!me || me === "loading" || !tenant) return;
+    const pending = localStorage.getItem("dv_pending_conversation");
+    if (!pending) return;
+    localStorage.removeItem("dv_pending_conversation");
+    void openConversation(pending);
   }, [me, tenant, openConversation]);
 
   async function handleSend(
@@ -323,7 +397,7 @@ export default function App() {
       created_at: new Date().toISOString(),
       localStatus: "sending",
     };
-    setMessages((prev) => [...prev, optimistic]);
+    setMessages((prev) => mergeMessages(prev, [optimistic]));
     if (replyTo) {
       const quoted = messages.find((m) => m.id === replyTo);
       if (quoted)
@@ -341,7 +415,7 @@ export default function App() {
         mentions,
         reply_to_message_id: replyTo,
       });
-      setMessages((prev) => prev.map((m) => (m.client_message_id === clientId ? res.message : m)));
+      setMessages((prev) => mergeMessages(prev, [res.message]));
       setConversations((prev) => {
         const idx = prev.findIndex((c) => c.id === active.id);
         if (idx === -1) return prev;
@@ -349,7 +423,6 @@ export default function App() {
         copy[idx] = { ...copy[idx], last_message: res.message, last_activity_at: res.message.created_at };
         return copy.sort((a, b) => (a.last_activity_at < b.last_activity_at ? 1 : -1));
       });
-      if (document.visibilityState === "visible") void markRead(active.id, Number(res.message.seq));
     } catch (err) {
       setMessages((prev) =>
         prev.map((m) => (m.client_message_id === clientId ? { ...m, localStatus: "failed" } : m))
@@ -371,7 +444,7 @@ export default function App() {
         mentions: message.mentions.map((m) => ({ principal_id: m.principal_id })),
         reply_to_message_id: message.reply_to_message_id,
       });
-      setMessages((prev) => prev.map((m) => (m.client_message_id === message.client_message_id ? res.message : m)));
+      setMessages((prev) => mergeMessages(prev, [res.message]));
     } catch {
       setMessages((prev) =>
         prev.map((m) => (m.client_message_id === message.client_message_id ? { ...m, localStatus: "failed" } : m))
@@ -384,9 +457,14 @@ export default function App() {
     if (!t || !active || messages.length === 0) return;
     const firstSeq = Number(messages[0].seq);
     if (!firstSeq) return;
+    const scroller = document.querySelector(".messages") as HTMLElement | null;
+    const previousHeight = scroller?.scrollHeight ?? 0;
     const page = await api.messages(t.id, active.id, firstSeq);
-    setMessages((prev) => [...page.items, ...prev]);
+    setMessages((prev) => mergeMessages(prev, page.items));
     setHasMore(page.has_more);
+    requestAnimationFrame(() => {
+      if (scroller) scroller.scrollTop += scroller.scrollHeight - previousHeight;
+    });
   }
 
   async function startDM(principalId: string) {
@@ -447,7 +525,34 @@ export default function App() {
       />
     );
   }
+  if (invite) {
+    return (
+      <AcceptInvite
+        token={invite}
+        onCancel={() => {
+          setInvite(null);
+          history.replaceState({}, "", location.pathname);
+        }}
+      />
+    );
+  }
   if (!tenant) {
+    if (me.is_platform_operator) {
+      return (
+        <div className="list-pane wide">
+          <div className="pane-head">
+            <h2>Platform</h2>
+            <button className="link" onClick={logout}>
+              Sign out
+            </button>
+          </div>
+          <p className="muted small" style={{ padding: "0 16px" }}>
+            Signed in as {me.email}. Create an organisation and send its first admin invitation.
+          </p>
+          <PlatformSection />
+        </div>
+      );
+    }
     return (
       <div className="boot">
         <p>Your account is not a member of any organisation yet.</p>
@@ -474,7 +579,7 @@ export default function App() {
         </header>
 
         {view !== "chats" && <div className="side-scroll">{renderSide(me, tenant)}</div>}
-        {view === "chats" && <Chats conversations={conversations} activeId={active?.id ?? null} selfPrincipal={tenant.principal_id} onOpen={openConversation} onNewChat={() => setView("contacts")} loading={listLoading} />}
+        {view === "chats" && <Chats conversations={conversations} activeId={active?.id ?? null} selfPrincipal={tenant.principal_id} onOpen={openConversation} onNewChat={() => setView("contacts")} loading={listLoading} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} />}
 
         <nav className="tabbar">
           <button className={view === "chats" ? "active" : ""} onClick={() => setView("chats")}>
@@ -492,6 +597,13 @@ export default function App() {
       <main className="main">
         {active ? (
           <ConversationView
+            tenantId={tenant.id}
+            candidates={contacts}
+            onRefresh={() => {
+              if (!active) return;
+              void api.conversation(tenant.id, active.id).then((d) => setActive(d.conversation));
+              void loadConversations(tenant);
+            }}
             conversation={active}
             messages={messages}
             selfPrincipal={tenant.principal_id}
@@ -504,6 +616,16 @@ export default function App() {
             onSend={handleSend}
             onRetry={retry}
             onLoadEarlier={loadEarlier}
+            onRead={(seq) => {
+              if (active) void markRead(active.id, seq);
+            }}
+            onToggleArchive={async () => {
+              if (!active) return;
+              await api.preferences(tenant.id, active.id, { archived: !active.archived });
+              setActive(null);
+              setMessages([]);
+              await loadConversations(tenant);
+            }}
             onToggleMute={async () => {
               if (!active) return;
               await api.preferences(tenant.id, active.id, { muted: !active.muted });
@@ -553,12 +675,21 @@ export default function App() {
       return (
         <>
           <Contacts
+            tenantId={tenant.id}
+            initialCode={contactInvite}
             contacts={contacts}
             agents={agents}
+            policy={tenant.contact_policy ?? "admin_only"}
+            refreshKey={contactsVersion}
             isAdmin={isAdmin}
             onStartDM={startDM}
             onCreateGroup={createGroup}
             onAdmin={() => setView("admin")}
+            onChanged={() => {
+              setContactInvite(null);
+              setContactsVersion((v) => v + 1);
+              void api.contacts(tenant.id).then((r) => setContacts(r.items)).catch(() => undefined);
+            }}
           />
           <div className="side-note">
             <button className="link" onClick={() => setView("chats")}>

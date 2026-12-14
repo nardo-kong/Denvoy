@@ -67,7 +67,7 @@ def notify(db: Session, kind: str, **payload: Any) -> None:
 
 
 def conv_summary(db: Session, conv: Conversation, membership: ConversationMembership, include_members: bool = False) -> dict:
-    last = latest_message(db, conv.id)
+    last = latest_message(db, conv.id, after_seq=membership.joined_seq)
     out = {
         "id": conv.id,
         "kind": conv.kind,
@@ -247,6 +247,8 @@ def create_conversation(
                 )
                 db.add(membership)
                 db.commit()
+            notify(db, "conversation.updated", tenant_id=tenant_id, conversation_id=None, principal_id=me.id, new_conversation_id=existing.id)
+            db.commit()
             return JSONResponse(
                 status_code=200,
                 content={"conversation": conv_summary(db, existing, membership, include_members=True), "created": False},
@@ -273,6 +275,8 @@ def create_conversation(
             )
         )
         audit(db, tenant_id=tenant_id, actor_id=user.id, action="conversation.create", target_type="conversation", target_id=conv.id, request=request)
+        notify(db, "conversation.updated", tenant_id=tenant_id, conversation_id=None, principal_id=me.id, new_conversation_id=conv.id)
+        notify(db, "conversation.updated", tenant_id=tenant_id, conversation_id=None, principal_id=peer.id, new_conversation_id=conv.id)
         db.commit()
         membership = db.scalar(
             select(ConversationMembership).where(
@@ -319,6 +323,8 @@ def create_conversation(
             )
         )
     audit(db, tenant_id=tenant_id, actor_id=user.id, action="conversation.create", target_type="conversation", target_id=conv.id, request=request)
+    for p in [me, *principals]:
+        notify(db, "conversation.updated", tenant_id=tenant_id, conversation_id=None, principal_id=p.id, new_conversation_id=conv.id)
     db.commit()
     membership = db.scalar(
         select(ConversationMembership).where(
@@ -406,7 +412,18 @@ def add_members(
     db: Session = Depends(get_db),
 ) -> dict:
     tm, me = authz.require_member(db, tenant_id, user)
-    conv, membership = authz.conversation_for_member(db, tenant_id, conversation_id, me)
+    conv = db.execute(select(Conversation).where(Conversation.id == conversation_id).with_for_update()).scalar_one_or_none()
+    if not conv or conv.tenant_id != tenant_id or conv.status != "active":
+        raise not_found()
+    membership = db.scalar(
+        select(ConversationMembership).where(
+            ConversationMembership.conversation_id == conv.id,
+            ConversationMembership.principal_id == me.id,
+            ConversationMembership.status == "active",
+        ).with_for_update()
+    )
+    if not membership:
+        raise not_found()
     authz.require_can_manage(conv, membership, tm)
     if conv.kind != "group":
         raise ApiError(422, "invalid_request", "Cannot add members to a direct conversation")
@@ -460,7 +477,18 @@ def remove_member(
     db: Session = Depends(get_db),
 ) -> dict:
     tm, me = authz.require_member(db, tenant_id, user)
-    conv, my_membership = authz.conversation_for_member(db, tenant_id, conversation_id, me)
+    conv = db.execute(select(Conversation).where(Conversation.id == conversation_id).with_for_update()).scalar_one_or_none()
+    if not conv or conv.tenant_id != tenant_id or conv.status != "active":
+        raise not_found()
+    my_membership = db.scalar(
+        select(ConversationMembership).where(
+            ConversationMembership.conversation_id == conv.id,
+            ConversationMembership.principal_id == me.id,
+            ConversationMembership.status == "active",
+        ).with_for_update()
+    )
+    if not my_membership:
+        raise not_found()
     leaving_self = principal_id == me.id
     if not leaving_self:
         authz.require_can_manage(conv, my_membership, tm)

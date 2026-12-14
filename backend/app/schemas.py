@@ -35,6 +35,18 @@ class ResetIn(BaseModel):
     new_password: str = Field(min_length=12, max_length=256)
 
 
+class InvitationAcceptIn(BaseModel):
+    token: str = Field(min_length=16, max_length=200)
+
+
+class ContactInviteRedeemIn(BaseModel):
+    token: str = Field(min_length=16, max_length=200)
+
+
+class ContactPolicyIn(BaseModel):
+    policy: Literal["admin_only", "mutual_invite"]
+
+
 class MeOut(BaseModel):
     id: str
     email: str

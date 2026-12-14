@@ -1,63 +1,120 @@
-# P0 acceptance report — partial
+# Acceptance report — Gate A (Human Messaging MVP)
 
-Date: 2026-12-11 · Environment: Linux (2 vCPU, 7 GB RAM), Docker 29.1.3,
-Compose 2.40.3, PostgreSQL 17-alpine, Python 3.12, Node 22, Chromium not yet
-driven (no Playwright run).
+Date: 2026-12-14 · Release: `v0.1.0-gate-a` (annotated tag; see `git show`)
+Environment: Linux 2 vCPU / 7 GB, Docker 29.1.3, Compose 2.40.3, PostgreSQL 17,
+Python 3.12, Node 22. Public test URL: `https://wmhotel.tail05ae80.ts.net`
+(Tailscale Funnel, synthetic data only).
 
-Backend integration suite: **17 passed** against real PostgreSQL
-(`docker compose exec api pytest -q` after installing dev requirements, or the
-dev-container flow). Demo stack started with `docker compose up -d --build`;
-`scripts/smoke.py` and `scripts/echo_demo.py` both pass through Nginx.
+**Verdict: Gate A is NOT fully passed.** New-user onboarding, contacts, DM,
+group chat and the core reliability fixes are demonstrated through the UI, but
+several Gate A rows remain PARTIAL or NOT RUN. Gate B and Gate C are NOT STARTED.
+Nothing here is approved for real customer data or as a WhatsApp replacement.
 
-Legend: PASS = verified by automated test or reproducible command; PARTIAL =
-implemented but not fully verified; NOT RUN = no evidence; N/A = out of P0 scope.
+## Executed evidence
 
-| Test | Status | Evidence / gap |
+| What | Command | Result |
 |---|---|---|
-| T01 invite/login/logout/reset | PARTIAL | redeem, single-use, expiry, wrong credentials covered in `tests/test_api.py`; reset flow implemented and manually reachable, no automated test yet; log scanning for tokens not automated |
-| T02 multi-device sessions | PARTIAL | revoke-one and revoke-all tested; WS disconnect on revocation relies on next heartbeat and is not automated |
-| T03 cross-tenant access | PASS | `test_tenant_isolation` (HTTP 404 on foreign tenant) |
-| T04 no-contact / non-member access | PASS | DM requires contact grant; messages/members return 404 for non-members (`test_group_history_boundary_and_member_removal`, `test_mentions_must_be_members_and_pagination`) |
-| T05 DM + messaging + unread | PASS (API) | `test_dm_creation_is_canonical_and_idempotent`, `test_read_state_is_monotonic_and_unread`; UI not E2E tested |
-| T06 group lifecycle | PARTIAL | group create/add/history/removal tested; rename and owner transfer implemented but untested; new member sees no prior history (tested) |
-| T07 mention + quote | PARTIAL | structured mention validated against members; quote visibility enforced server-side; UI quote tested manually, no E2E |
-| T08 duplicate/concurrent send | PASS | `test_concurrent_duplicate_send_produces_one_message` (16 parallel, one row); same-key different content → 409 |
-| T09 membership removal race | NOT RUN | lock ordering implemented; no race test |
-| T10 reconnect / resend | PARTIAL | client retries same `client_message_id`, WS reconnect + `after_seq`/poll reconciliation implemented; no network-fault harness |
-| T11 crash recovery | NOT RUN | outbox lease reclaim implemented; no kill/restart test |
-| T12 multi-process NOTIFY | PARTIAL | per-process LISTEN + fan-out and client polling exist; not exercised with >1 API replica |
-| T13 read/mute/archive | PARTIAL | read cursors and unread tested; mute affects push worker (code path); archive API exists without UI |
-| T14 Echo agent | PASS (manual) | `scripts/echo_demo.py` shows signed webhook → reply; `test_agent_registration_grant_and_signed_webhook` verifies HMAC and idempotent reply |
-| T15 webhook/SSRF negatives | PARTIAL | invalid/revoked credential tested; timestamp/signature negatives and SSRF callback tests not automated |
-| T16 Elli connector | NOT RUN | not implemented in this repo |
-| T17 SF connector | NOT RUN | not implemented in this repo |
-| T18 OpenWA regression | N/A | unchanged Elli/SF code was not touched |
-| T19 iOS push | NOT RUN | requires a real device + Home Screen install |
-| T20 Android/desktop push | NOT RUN | requires real devices |
-| T21 push failure handling | PARTIAL | 404/410 expires subscription, 429/5xx retries; no automated provider simulation |
-| T22 responsive QA screenshots | PARTIAL | Chromium 1400×900 and emulated 390×844 screenshots in `docs/qa/`; no real-device run, no 360/768/1024/1440 matrix |
-| T23 load/performance | NOT RUN | no load harness executed |
-| T24 migration/backup/licence | PARTIAL | Alembic from empty DB verified repeatedly; backup script exists, restore drill not executed; inventory written |
-| T25 security scan | NOT RUN | no dependency/container scan executed |
-| T26 mainland China network | NOT RUN | no regional testing |
+| Backend integration, isolated DB | `make test` (project `denvoy-test`, tmpfs, `messenger_test`) | **27 passed** in 20.55 s |
+| Backend, existing dev DB | `docker exec … .venv/bin/pytest -q` | 27 passed |
+| Playwright, 4 browser contexts, public HTTPS | `make e2e` | **1 passed** in 21.1 s |
+| Screenshots | `docs/qa/gate-a-{360,390,768,1024,1440,desktop,mobile}.png` | captured from the passing run |
+| Migration | `alembic current` in container | `393f2031bbfe (head)` |
+| Health | `curl --resolve … /health/ready` | `{"status":"ready","migration":"393f2031bbfe"}` |
 
-## What this means
+The Playwright test uses the real UI for every onboarding step: operator creates
+a fresh tenant, admin invites A/B/C, each opens a separate invitation link in a
+separate browser context, sets name/password, admin grants contacts, A and B
+exchange DMs, A creates a group with B/C, and the second tab signs out and
+switches accounts. No seed account, SQL, curl or API shortcut is used for the
+onboarding path. A22's cross-tab switch is now scripted inside that run.
 
-The backend core and the agent path are demonstrably working. The client builds
-and is wired to real APIs, but has not been driven end-to-end in a browser in
-this environment, and no real-device push, load, fault-injection or connector
-work has been done. Treat this as an engineering prototype, not a pilot-ready
-release.
+## Gate A matrix
 
-## Next steps (in order)
+Legend: PASS = executed evidence for the stated scope; PARTIAL = implemented and
+partly executed; NOT RUN = no evidence. A "PASS" below does not cover rows whose
+scope is listed as PARTIAL.
 
-1. Playwright E2E for login, DM, group, mention, reconnect and UI screenshots.
-2. Real-device push test (iPhone Home Screen + Android Chrome) and capture
-   evidence; fix iOS subscription flow if needed.
-3. Fault injection for T09/T11/T12 (kill API after commit, expire leases, drop
-   NOTIFY) and a two-replica run.
-4. Load test to the 13.1 targets and record P50/P95/P99.
-5. Enforce/verify CSP/CSRF/SSRF negatives; dependency and container scans.
-6. Backup → restore drill with a real dump.
-7. Elli and SF connectors in their own repositories, behind the Agent API.
-8. Resolve the psycopg LGPL question (sign-off or driver swap).
+| ID | Status | Evidence / remaining gap |
+|---|---|---|
+| A00 | PASS | `test_a00_guard_rejects_live_databases`; isolated `denvoy-test` run; test guard rejects non-`messenger_test` DSNs |
+| A01 | PASS | Playwright: operator → fresh tenant → 3 invitations → 3 new contexts → names/passwords → Chats; screenshots |
+| A02 | PASS | 20 concurrent redeems: one success only, others rejected (400/409/429 rate limit); single-use token test; no token in logs verified by code review only |
+| A03 | PASS | `test_existing_account_can_accept_second_tenant_invitation`; no password overwrite; disabled-member policy test |
+| A04 | PARTIAL | reset token single-use/expiry and old-session revocation tested; no automated cross-device logout-failure test; cross-tenant admin reset is blocked with 409 pending product policy |
+| A05 | PASS | Playwright Admin → Contacts grant UI; pytest negative ordinary-user/foreign-admin paths; no UUID typed |
+| A06 | PARTIAL | backend mutual-invite request/accept/reject/cancel/expiry tests; contact UI exists but is not in the Playwright run |
+| A07 | PASS | Playwright A→B DM in both contexts without reload; `test_dm_creation_is_canonical_and_idempotent` |
+| A08 | PARTIAL | Playwright sends/receives basic messages; backend tests cover blank/overlong/mention/idempotency; 20-message bilingual/IME case not automated |
+| A09 | PARTIAL | `test_read_state_is_monotonic_and_unread`; Playwright DM peer "Read" flag; background/two-device/read-old-message cases not run |
+| A10 | PARTIAL | 20 concurrent same-ID sends produce one row; full-payload fingerprint test; delayed-ACK/WS-first and 100-client UI case not run |
+| A11 | NOT RUN | client retry/reconnect code exists; no ACK-drop or network-switch harness |
+| A12 | NOT RUN | contiguous-cursor/gap-fill code exists; no forced-gap test |
+| A13 | PARTIAL | `_allowed_principals` excludes a removed member; no live WS fan-out test with missed NOTIFY or non-responding client |
+| A14 | PARTIAL | conversation→membership lock ordering; no 100-way send/add/remove race |
+| A15 | PASS | `test_last_message_does_not_leak_pre_join_history`; rejoin epoch behavior covered |
+| A16 | PARTIAL | Playwright group create/send/3 members; rename/add/remove/transfer/leave UI exists but is not E2E-tested; 50-member limit not exercised |
+| A17 | PARTIAL | structure/mention membership and quote visibility tests; UI mention picker/manual-@/edit-residue not E2E |
+| A18 | PARTIAL | 150-message backend pagination test (no duplicates, 3 pages); >50 chats UI and scroll-position case not run |
+| A19 | PARTIAL | mute/archive API and UI controls; new-message unarchive; dual-device persistence not run |
+| A20 | PARTIAL | 360/390/768/1024/1440 screenshots from the passing run; no language switch yet; no real iPhone/Android keyboard/safe-area run |
+| A21 | PARTIAL | cross-tenant/negative contact and message tests; no full XSS/CSRF/Origin scan |
+| A22 | PARTIAL | cross-tab sign-out/account switch scripted and passing; pending old requests and tenant-switch mid-send not separately tested |
+
+## Original PRD T01–T26
+
+| ID | Status | Basis |
+|---|---|---|
+| T01 | PARTIAL | A01/A02/A03 pass; A04 reset/trust-boundary gaps |
+| T02 | PARTIAL | session revocation tests; WS/push kill not run |
+| T03 | PASS | cross-tenant HTTP 404 test |
+| T04 | PASS | contact/member/default-deny tests |
+| T05 | PASS | UI DM E2E plus API unread test |
+| T06 | PARTIAL | group E2E basic; lifecycle edge cases |
+| T07 | PARTIAL | mention/quote backend; UI E2E not complete |
+| T08 | PARTIAL | 20-way same-ID test; not the original 100-client target |
+| T09 | NOT RUN | race/kill harness absent |
+| T10 | PARTIAL | retry/gap code; no network-fault run |
+| T11 | NOT RUN | outbox lease recovery not exercised |
+| T12 | PARTIAL | single-replica LISTEN/NOTIFY; multi-replica not run |
+| T13 | PARTIAL | read/unread backend; A09/A18/A19 gaps |
+| T14 | PASS (manual) | Echo webhook/reply smoke; no new proactive-send E2E |
+| T15 | PARTIAL | HMAC/replay tests partial; SSRF scan absent |
+| T16 | NOT RUN | no Elli connector in this repo |
+| T17 | NOT RUN | no SF connector in this repo |
+| T18 | NOT RUN | OpenWA regression not executed (baseline was N/A) |
+| T19 | NOT RUN | no real iPhone push |
+| T20 | NOT RUN | no Android/desktop real-device push |
+| T21 | PARTIAL | push error classification code; no provider simulation |
+| T22 | PARTIAL | five viewport screenshots; language switch and real-device keyboard missing |
+| T23 | NOT RUN | no load test |
+| T24 | PARTIAL | migrations verified; backup→restore drill not run; psycopg LGPL unsigned |
+| T25 | NOT RUN | no dependency/container scan |
+| T26 | NOT RUN | no mainland network test |
+
+## Gate B / Gate C
+
+Both are **NOT STARTED** in this round: no real-device notifications, no load
+or fault-injection run, no backup restore, no CI/security scan, no Elli/SF
+connector and no OpenWA regression. B12/T26 are BLOCKED by hardware/network
+availability, not passed.
+
+## Remaining Gate A work before sign-off
+
+1. A06 contact-invite UI E2E; A08 20-message/IME; A09 two-device/background read.
+2. A11/A12 fault injection (ACK drop, forced seq gap, reorder) and A13/A14 WS
+   revocation and 100-way race.
+3. A16 full group lifecycle and 50-member limit; A18 >50 chats and scroll.
+4. A19 dual-device mute/archive; A20 language switch and real-device keyboard.
+5. A04/A21 reset trust-boundary decision and XSS/CSRF/Origin scan.
+
+## Reproduction
+
+```bash
+cd /home/nardo/Projects/Denvoy
+make test                 # 27 passed, isolated tmpfs PostgreSQL
+make e2e                  # Playwright, requires E2E_SEED_PASSWORD and HTTPS URL
+docker compose exec -T api alembic current
+curl -s https://<test-host>/health/ready
+```
+
+Test traces/videos are under `e2e/results/`; screenshots under `docs/qa/`.

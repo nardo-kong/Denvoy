@@ -15,6 +15,7 @@ from ..deps import current_user, utcnow
 from ..errors import ApiError, not_found
 from ..models import (
     Agent,
+    PushSubscription,
     AgentConversationGrant,
     AgentCredential,
     ContactGrant,
@@ -35,6 +36,7 @@ from ..schemas import (
     AgentPatchIn,
     ContactGrantIn,
     ContextLinkIn,
+    ContactPolicyIn,
     CredentialOut,
     IdentityLinkIn,
     InvitationCreateIn,
@@ -46,6 +48,7 @@ from ..security import hash_password, hash_token, new_secret, normalize_email
 from ..services import authz
 from ..services.audit import audit
 from ..services.crypto import encrypt_secret
+from .conversations import notify
 
 router = APIRouter(prefix="/tenants/{tenant_id}/admin", tags=["admin"])
 platform_router = APIRouter(prefix="/platform", tags=["platform"])
@@ -133,6 +136,17 @@ def create_password_reset(
     )
     if not member:
         raise not_found()
+    active_tenants = db.scalar(
+        select(func.count()).select_from(TenantMember).where(
+            TenantMember.user_id == target.id, TenantMember.status == "active"
+        )
+    )
+    if (active_tenants or 0) > 1:
+        raise ApiError(
+            409,
+            "shared_account",
+            "This account belongs to multiple organisations; a platform operator must handle the reset",
+        )
     inv, token = _create_invitation(
         db,
         tenant_id=tenant_id,
@@ -188,6 +202,14 @@ def patch_member(
 
             for s in db.scalars(select(LoginSession).where(LoginSession.user_id == target.user_id, LoginSession.revoked_at.is_(None))):
                 s.revoked_at = utcnow()
+            for sub in db.scalars(
+                select(PushSubscription).where(
+                    PushSubscription.user_id == target.user_id,
+                    PushSubscription.tenant_id == tenant_id,
+                    PushSubscription.status == "active",
+                )
+            ):
+                sub.status = "revoked"
     audit(db, tenant_id=tenant_id, actor_id=user.id, action="member.update", target_type="user", target_id=user_id, request=request, meta={"role": payload.role, "status": payload.status})
     db.commit()
     return {"user_id": user_id, "role": target.role, "status": target.status}
@@ -219,8 +241,158 @@ def create_contact_grant(
         grant = ContactGrant(tenant_id=tenant_id, principal_a=lo, principal_b=hi, granted_by=user.id)
         db.add(grant)
     audit(db, tenant_id=tenant_id, actor_id=user.id, action="contact_grant.create", target_type="contact_grant", target_id=grant.id, request=request)
+    notify(db, "contact.changed", tenant_id=tenant_id, principal_id=a.id)
+    notify(db, "contact.changed", tenant_id=tenant_id, principal_id=b.id)
     db.commit()
     return {"id": grant.id, "status": grant.status}
+
+
+@router.get("/members")
+def admin_members(
+    tenant_id: str,
+    query: str | None = None,
+    limit: int = 100,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    _admin(db, tenant_id, user)
+    q = (
+        select(TenantMember, User, Principal)
+        .join(User, User.id == TenantMember.user_id)
+        .join(Principal, (Principal.tenant_id == TenantMember.tenant_id) & (Principal.user_id == User.id))
+        .where(TenantMember.tenant_id == tenant_id)
+    )
+    if query:
+        like = f"%{query.strip().lower()}%"
+        q = q.where((func.lower(User.normalized_email).like(like)) | (func.lower(User.display_name).like(like)))
+    rows = db.execute(q.order_by(User.display_name).limit(min(limit, 200))).all()
+    return {
+        "items": [
+            {
+                "user_id": u.id,
+                "principal_id": p.id,
+                "email": u.normalized_email,
+                "display_name": u.display_name,
+                "role": m.role,
+                "status": m.status,
+            }
+            for m, u, p in rows
+        ]
+    }
+
+
+@router.get("/invitations")
+def admin_invitations(
+    tenant_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict:
+    _admin(db, tenant_id, user)
+    now = utcnow()
+    rows = db.scalars(
+        select(Invitation)
+        .where(Invitation.tenant_id == tenant_id, Invitation.purpose == "invite")
+        .order_by(Invitation.created_at.desc())
+        .limit(200)
+    )
+    items = []
+    for inv in rows:
+        status = "used" if inv.used_at else "revoked" if inv.revoked_at else "expired" if inv.expires_at < now else "active"
+        items.append(
+            {
+                "id": inv.id,
+                "email": inv.intended_email,
+                "role": inv.role,
+                "status": status,
+                "expires_at": inv.expires_at.isoformat(),
+                "created_at": inv.created_at.isoformat(),
+            }
+        )
+    return {"items": items}
+
+
+@router.delete("/invitations/{invitation_id}")
+def revoke_invitation(
+    tenant_id: str,
+    invitation_id: str,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    _admin(db, tenant_id, user)
+    inv = db.get(Invitation, invitation_id)
+    if not inv or inv.tenant_id != tenant_id or inv.purpose != "invite":
+        raise not_found()
+    if inv.used_at:
+        raise ApiError(409, "already_used", "This invitation has already been used")
+    inv.revoked_at = utcnow()
+    audit(db, tenant_id=tenant_id, actor_id=user.id, action="invitation.revoke", target_type="invitation", target_id=inv.id, request=request)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/contact-grants")
+def admin_contact_grants(
+    tenant_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict:
+    _admin(db, tenant_id, user)
+    from sqlalchemy.orm import aliased
+
+    pa = aliased(Principal)
+    pb = aliased(Principal)
+    rows = db.execute(
+        select(ContactGrant, pa, pb)
+        .join(pa, pa.id == ContactGrant.principal_a)
+        .join(pb, pb.id == ContactGrant.principal_b)
+        .where(ContactGrant.tenant_id == tenant_id)
+    ).all()
+    items = []
+    for grant, a, b in rows:
+        items.append(
+            {
+                "id": grant.id,
+                "status": grant.status,
+                "a": {"principal_id": a.id, "display_name": a.display_name},
+                "b": {"principal_id": b.id, "display_name": b.display_name},
+            }
+        )
+    return {"items": items}
+
+
+@router.delete("/contact-grants/{grant_id}")
+def revoke_contact_grant(
+    tenant_id: str,
+    grant_id: str,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    _admin(db, tenant_id, user)
+    grant = db.get(ContactGrant, grant_id)
+    if not grant or grant.tenant_id != tenant_id:
+        raise not_found()
+    grant.status = "revoked"
+    audit(db, tenant_id=tenant_id, actor_id=user.id, action="contact_grant.revoke", target_type="contact_grant", target_id=grant.id, request=request)
+    notify(db, "contact.changed", tenant_id=tenant_id, principal_id=grant.principal_a)
+    notify(db, "contact.changed", tenant_id=tenant_id, principal_id=grant.principal_b)
+    db.commit()
+    return {"ok": True}
+
+
+@router.patch("/tenant")
+def update_tenant_policy(
+    tenant_id: str,
+    payload: ContactPolicyIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    _admin(db, tenant_id, user)
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant:
+        raise not_found()
+    tenant.contact_policy = payload.policy
+    audit(db, tenant_id=tenant_id, actor_id=user.id, action="tenant.contact_policy", target_type="tenant", target_id=tenant_id, request=request, meta={"policy": payload.policy})
+    db.commit()
+    return {"contact_policy": tenant.contact_policy}
 
 
 @router.get("/agents")

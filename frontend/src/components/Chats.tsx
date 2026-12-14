@@ -26,6 +26,8 @@ export function Chats({
   onOpen,
   onNewChat,
   loading,
+  showArchived,
+  onToggleArchived,
 }: {
   conversations: Conversation[];
   activeId: string | null;
@@ -33,18 +35,29 @@ export function Chats({
   onOpen: (id: string) => void;
   onNewChat: () => void;
   loading: boolean;
+  showArchived: boolean;
+  onToggleArchived: () => void;
 }) {
   const [query, setQuery] = useState("");
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return conversations;
-    return conversations.filter((c) => titleOf(c, selfPrincipal).toLowerCase().includes(q));
-  }, [conversations, query, selfPrincipal]);
+    const visible = conversations.filter((c) => (showArchived ? true : !c.archived));
+    if (!q) return visible;
+    return visible.filter((c) => titleOf(c, selfPrincipal).toLowerCase().includes(q));
+  }, [conversations, query, selfPrincipal, showArchived]);
 
   return (
     <div className="list-pane">
       <div className="pane-head">
         <h2>Chats</h2>
+        <button
+          className={`icon-btn ${showArchived ? "active-soft" : ""}`}
+          onClick={onToggleArchived}
+          aria-label="Toggle archived conversations"
+          title="Show archived"
+        >
+          🗄
+        </button>
         <button className="icon-btn" onClick={onNewChat} aria-label="New conversation" title="New conversation">
           +
         </button>

@@ -80,13 +80,20 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const note = event.notification.data || {};
-  const target = note.conversation_id ? `/?conversation=${encodeURIComponent(note.conversation_id)}` : "/";
+  const params = new URLSearchParams();
+  if (note.conversation_id) params.set("conversation", note.conversation_id);
+  if (note.tenant_id) params.set("tenant", note.tenant_id);
+  const target = params.toString() ? `/?${params.toString()}` : "/";
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
       for (const win of wins) {
         if (new URL(win.url).origin === self.location.origin) {
           win.focus();
-          win.postMessage({ type: "notification-click", conversationId: note.conversation_id });
+          win.postMessage({
+            type: "notification-click",
+            conversationId: note.conversation_id,
+            tenantId: note.tenant_id,
+          });
           return;
         }
       }

@@ -132,3 +132,28 @@ docker compose start api worker web
 docker compose down            # keeps volumes
 docker compose down -v         # DESTROYS data — never in production
 ```
+
+## Isolated test environment
+
+`make test` starts a disposable, passwordless PostgreSQL in the separate
+`denvoy-test` Compose project (tmpfs, database `messenger_test`) and runs the
+backend suite there. It never connects to the live Compose database; the test
+guard rejects any DSN that is not `messenger_test` on `db-test`,
+`dv-postgres`, `localhost` or `127.0.0.1`, and rejects `APP_ENV=production`.
+`make test-down` removes it. `make e2e` runs Playwright in a one-off Node
+container, producing `e2e/results/` and `docs/qa/gate-a-*.png`.
+
+## Onboarding without SQL
+
+1. Sign in as platform operator (`ops@example.com` in the demo seed). With no
+   tenant membership the app shows **Platform → Create organisation**.
+2. Create the tenant; copy the one-time admin invitation link.
+3. The admin redeems the link, sets a display name and password, and lands in
+   the tenant.
+4. Admin → Contacts → Admin → People invites members; **Contacts** approves
+   contacts. `admin_only` is the default tenant policy; `mutual_invite`
+   enables self-service contact invitation links.
+5. Members sign in, open **Contacts**, choose **Message**, or create a group.
+
+No seeded accounts, SQL, curl or direct API calls are required for this path.
+Do not use the public Funnel URL with real customer data.

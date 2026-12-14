@@ -2,7 +2,7 @@ SHELL := /bin/sh
 COMPOSE := docker compose
 NETWORK := denvoy_default
 
-.PHONY: help up down logs ps seed smoke test backup restore icons vapid
+.PHONY: help up down logs ps seed smoke test test-down e2e backup restore icons vapid
 
 help:
 	@echo "make up        build and start the stack"
@@ -33,10 +33,20 @@ smoke:
 	$(COMPOSE) exec api python -m scripts.echo_demo http://web
 
 test:
-	@set -a; . ./.env; set +a; \
-	docker run --rm --network $(NETWORK) -v "$$(pwd)":/repo -w /repo/backend \
-	  -e TEST_DATABASE_URL="postgresql+psycopg://$${POSTGRES_USER}:$${POSTGRES_PASSWORD}@db:5432/messenger_test" \
+	docker compose -p denvoy-test -f docker-compose.test.yml up -d --wait
+	docker run --rm --network denvoy-test_default -v "$$(pwd)":/repo -w /repo/backend \
+	  -e TEST_DATABASE_URL="postgresql+psycopg://denvoy_test@db-test:5432/messenger_test" \
 	  python:3.12-slim sh -c "python -m venv /tmp/v && /tmp/v/bin/pip install -q -r requirements.txt -r requirements-dev.txt && /tmp/v/bin/pytest -q"
+
+test-down:
+	docker compose -p denvoy-test -f docker-compose.test.yml down -v
+
+e2e:
+	@set -a; . ./.env; set +a; \
+	docker run --rm --network $(NETWORK) -v "$$(pwd)":/repo -w /repo/e2e \
+	  -e E2E_SEED_PASSWORD="$${SEED_PASSWORD}" \
+	  -e PLAYWRIGHT_BASE_URL="$${E2E_BASE_URL:-https://wmhotel.tail05ae80.ts.net}" \
+	  node:22-bookworm sh -c "npm install --no-audit --no-fund && npx playwright install --with-deps chromium && npx playwright test"
 
 backup:
 	./deployment/backup.sh

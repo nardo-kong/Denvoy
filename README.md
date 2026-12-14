@@ -65,26 +65,43 @@ docker compose exec api python -m scripts.echo_demo http://web   # @Echo Agent i
 
 API docs (non-production): <http://localhost:8080/api/docs>.
 
+### Onboarding a real new user (no seed data)
+
+1. Sign in as the platform operator (`ops@example.com` in the demo seed).
+2. With no tenant membership, the operator lands on **Platform → Create organisation**.
+   Enter a slug, name and the first admin's email; copy the one-time invitation link.
+3. The first admin opens the link, sets a name and password, and lands in the new tenant.
+4. Admin → **Contacts → Admin → People**: invite members, then **Contacts** to approve
+   contact grants (or switch the tenant policy to *Members may invite contacts directly*).
+5. Users sign in, open **Contacts**, and start a direct or group chat.
+
+No SQL, curl or API calls are needed for this flow.
+
 ## Tests
 
 Integration tests run against real PostgreSQL, never SQLite:
 
 ```bash
-make test
+make test        # isolated tmpfs PostgreSQL (project denvoy-test), 27 tests
+make e2e         # Playwright, multi-context, against the configured HTTPS URL
 ```
 
-The target starts a one-off `python:3.12-slim` container on the Compose network,
-installs the locked runtime + dev requirements and runs `pytest` against the
-Compose PostgreSQL instance. No test ever points at the production database.
+`make test` starts a disposable, passwordless PostgreSQL in the separate
+`denvoy-test` Compose project and runs pytest there. The suite refuses to run
+against any database not named `messenger_test`. `make e2e` runs Playwright in a
+one-off Node container and stores traces/video under `e2e/results/`.
 
 Without `make`, run the same thing directly (bash/zsh, from the repo root):
 
 ```bash
-set -a; . ./.env; set +a
-docker run --rm --network denvoy_default -v "$PWD":/repo -w /repo/backend \
-  -e TEST_DATABASE_URL="postgresql+psycopg://$POSTGRES_USER:$POSTGRES_PASSWORD@db:5432/messenger_test" \
+docker compose -p denvoy-test -f docker-compose.test.yml up -d --wait
+docker run --rm --network denvoy-test_default -v "$PWD":/repo -w /repo/backend \
+  -e TEST_DATABASE_URL="postgresql+psycopg://denvoy_test@db-test:5432/messenger_test" \
   python:3.12-slim sh -c "python -m venv /tmp/v && /tmp/v/bin/pip install -q -r requirements.txt -r requirements-dev.txt && /tmp/v/bin/pytest -q"
-``` Current suite: 17 tests covering auth,
+docker compose -p denvoy-test -f docker-compose.test.yml down -v
+```
+
+Current suite: 27 tests covering auth,
 CSRF, tenant isolation, invitation binding, canonical DMs, idempotent and concurrent sends, group
 history boundaries, member removal, read cursors, pagination, mention validation, agent credentials,
 signed webhook delivery, credential revocation and WebSocket handshake.
@@ -136,14 +153,15 @@ See [docs/security.md](docs/security.md) for the threat model and remaining gaps
 ## Known limitations (P0)
 
 - Attachments/images, rich cards and action buttons are P1 and not implemented.
-- Archive exists in the API/preferences but has no UI toggle yet; member management UI is minimal
-  (add/remove via API/Admin; group leave in the chat header).
+- Archive/mute controls exist; group details cover rename/add/remove/owner transfer/leave.
+- Self-service contact invitations are opt-in per tenant (`mutual_invite` policy).
 - Real-device push (iOS 16.4+ Home Screen, Android Chrome) has not been exercised in this environment.
+- The full Traditional Chinese/English switcher is not implemented yet.
 - Load targets (100 WS connections, 20 msg/s, 100k messages) are not yet measured.
 - Elli and SF connectors are not implemented; only the Echo reference connector ships.
 - psycopg is LGPL-3.0-only; using it as a library is recorded in `LICENSE_INVENTORY.md` and needs the
   product owner's sign-off (or a swap to a permissive driver).
-- No Playwright E2E suite yet; backend integration tests are the current gate.
+- Playwright E2E covers Gate A onboarding, contacts, DM and group chat; Gate B/C (real-device push, load, connectors) are not run.
 
 ## License
 

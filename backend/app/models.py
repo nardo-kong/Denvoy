@@ -39,6 +39,7 @@ class Tenant(TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
+    contact_policy: Mapped[str] = mapped_column(String(16), default="admin_only", nullable=False)
 
 
 class User(TimestampMixin, Base):
@@ -114,6 +115,7 @@ class Invitation(TimestampMixin, Base):
     display_name: Mapped[str | None] = mapped_column(String(120))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[str | None] = mapped_column(String(36))
 
 
@@ -198,9 +200,10 @@ class Agent(TimestampMixin, Base):
 
 class AgentCredential(Base):
     __tablename__ = "agent_credentials"
+    __table_args__ = (UniqueConstraint("key_id", name="uq_agent_credential_key_id"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True)
-    key_id: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    key_id: Mapped[str] = mapped_column(String(40), nullable=False)
     secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     scopes: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     webhook_secret_enc: Mapped[str | None] = mapped_column(Text)
@@ -255,6 +258,7 @@ class PushSubscription(TimestampMixin, Base):
     __tablename__ = "push_subscriptions"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id: Mapped[str | None] = mapped_column(ForeignKey("sessions.id", ondelete="SET NULL"), index=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     device_id: Mapped[str | None] = mapped_column(String(80))
     endpoint: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
@@ -262,6 +266,37 @@ class PushSubscription(TimestampMixin, Base):
     auth: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ContactInvite(TimestampMixin, Base):
+    __tablename__ = "contact_invites"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    inviter_principal_id: Mapped[str] = mapped_column(ForeignKey("principals.id", ondelete="CASCADE"), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ContactRequest(TimestampMixin, Base):
+    __tablename__ = "contact_requests"
+    __table_args__ = (
+        Index(
+            "uq_contact_request_pending",
+            "tenant_id",
+            "from_principal_id",
+            "to_principal_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    from_principal_id: Mapped[str] = mapped_column(ForeignKey("principals.id", ondelete="CASCADE"), nullable=False)
+    to_principal_id: Mapped[str] = mapped_column(ForeignKey("principals.id", ondelete="CASCADE"), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class OutboxEvent(Base):

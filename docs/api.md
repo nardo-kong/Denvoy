@@ -16,6 +16,8 @@ tokens. Errors are:
 | `POST /auth/invitations/redeem` | one-time invite → account + session |
 | `POST /auth/login`, `/auth/logout`, `/auth/reset` | session flows |
 | `GET /me`, `/me/tenants`, `/me/sessions` | identity and devices |
+| `GET /auth/invitations/{token}` | non-sensitive invite preview |
+| `POST /auth/invitations/accept` | authenticated existing account joins another tenant |
 | `GET /tenants/{t}/conversations` | chat list with unread and last message |
 | `POST /tenants/{t}/conversations` | `{kind:"direct",peer_id}` or `{kind:"group",title,member_ids}` |
 | `GET/PATCH /tenants/{t}/conversations/{id}` | detail, rename, owner transfer |
@@ -26,6 +28,15 @@ tokens. Errors are:
 | `PATCH /…/preferences` | `muted`, `archived` |
 | `POST/DELETE /tenants/{t}/push/subscriptions`, `POST /push/test` | Web Push |
 | `GET /tenants/{t}/admin/webhook-deliveries` | outbox view for agents |
+| `GET/POST /tenants/{t}/admin/members` | member list, invite, role/status |
+| `GET/POST/DELETE /tenants/{t}/admin/invitations` | list/create/revoke unused invitations |
+| `GET/POST/DELETE /tenants/{t}/admin/contact-grants` | admin-approved contacts |
+| `PATCH /tenants/{t}/admin/tenant` | `{policy: "admin_only"|"mutual_invite"}` |
+| `POST /tenants/{t}/contact-invites` | one-time contact link (mutual policy) |
+| `POST /tenants/{t}/contact-invites/redeem` | create a pending contact request |
+| `GET /tenants/{t}/contact-requests` | own incoming/outgoing requests |
+| `POST /tenants/{t}/contact-requests/{id}/accept|reject|cancel` | request transition, atomic grant |
+| `GET/POST /platform/tenants` | platform operator creates tenants + first admin invite |
 
 Message responses use `seq` as a decimal string to avoid JS precision loss.
 

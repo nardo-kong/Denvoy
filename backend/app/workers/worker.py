@@ -21,16 +21,19 @@ from ..config import settings
 from ..db import SessionLocal
 from ..models import (
     Agent,
+    ConversationContextLink,
+    IdentityLink,
     AgentConversationGrant,
     AgentCredential,
     Conversation,
     ConversationMembership,
+    LoginSession,
     OutboxEvent,
     Principal,
     PushSubscription,
 )
 from ..services.crypto import decrypt_secret
-from ..services.push import send_web_push
+from ..services.push import endpoint_is_safe, send_web_push
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("dv.worker")
@@ -131,6 +134,41 @@ def _deliver_webhook(db: Session, event: OutboxEvent) -> tuple[bool, str | None]
         event.last_error_redacted = "grant or membership revoked"
         db.commit()
         return True, None
+    if event.payload.get("grant_revision") != grant.revision:
+        event.state = "cancelled"
+        event.last_error_redacted = "grant changed after enqueue"
+        db.commit()
+        return True, None
+
+    # Identity/context mappings are versioned: never deliver with a stale business identity.
+    identity = event.payload.get("identity_link")
+    if identity:
+        link = db.scalar(
+            select(IdentityLink).where(
+                IdentityLink.agent_id == agent.id,
+                IdentityLink.human_principal_id == event.payload.get("sender", {}).get("principal_id"),
+                IdentityLink.status == "verified",
+            )
+        )
+        if not link or link.version != identity.get("version"):
+            event.state = "cancelled"
+            event.last_error_redacted = "identity link changed or revoked"
+            db.commit()
+            return True, None
+    context = event.payload.get("context_ref")
+    if context and event.conversation_id:
+        ctx = db.scalar(
+            select(ConversationContextLink).where(
+                ConversationContextLink.agent_id == agent.id,
+                ConversationContextLink.conversation_id == event.conversation_id,
+                ConversationContextLink.status == "active",
+            )
+        )
+        if not ctx or ctx.version != context.get("version"):
+            event.state = "cancelled"
+            event.last_error_redacted = "context link changed or revoked"
+            db.commit()
+            return True, None
 
     secret = _webhook_secret(db, agent.id)
     if not secret:
@@ -182,7 +220,35 @@ def _deliver_push(db: Session, event: OutboxEvent) -> tuple[bool, str | None]:
         db.commit()
         return True, None
 
-    # Re-check authorisation and read state before sending.
+    sub_id = payload.get("subscription_id")
+    if sub_id:
+        sub = db.get(PushSubscription, sub_id)
+    else:  # legacy/test events without a device id
+        sub = db.scalar(
+            select(PushSubscription).where(
+                PushSubscription.user_id == user_id, PushSubscription.status == "active"
+            ).limit(1)
+        )
+    if not sub or sub.status != "active" or sub.user_id != user_id:
+        event.state = "cancelled"
+        db.commit()
+        return True, None
+
+    if sub.session_id:
+        session = db.get(LoginSession, sub.session_id)
+        now = datetime.now(timezone.utc)
+        if (
+            not session
+            or session.revoked_at is not None
+            or session.absolute_expires_at < now
+            or session.idle_expires_at < now
+        ):
+            sub.status = "revoked"
+            event.state = "cancelled"
+            db.commit()
+            return True, None
+
+    # Re-check authorisation and read state immediately before the network call.
     if payload.get("conversation_id") and payload.get("principal_id"):
         membership = db.scalar(
             select(ConversationMembership).where(
@@ -200,16 +266,15 @@ def _deliver_push(db: Session, event: OutboxEvent) -> tuple[bool, str | None]:
             db.commit()
             return True, None
 
-    subs = db.scalars(
-        select(PushSubscription).where(
-            PushSubscription.user_id == user_id, PushSubscription.status == "active"
-        )
-    ).all()
-    if not subs:
+    if not endpoint_is_safe(sub.endpoint):
+        sub.status = "revoked"
+        event.state = "failed"
+        event.last_error_redacted = "push endpoint blocked by SSRF policy"
+        db.commit()
         return True, None
 
     note = {
-        "title": "Agent Messenger",
+        "title": "Denvoy",
         "body": "You have a new message" if not payload.get("test") else "Test notification",
         "tenant_id": payload.get("tenant_id"),
         "conversation_id": payload.get("conversation_id"),
@@ -218,20 +283,25 @@ def _deliver_push(db: Session, event: OutboxEvent) -> tuple[bool, str | None]:
     }
     data = json.dumps(note, separators=(",", ":")).encode("utf-8")
 
-    failed = False
-    for sub in subs:
-        try:
-            status = send_web_push(sub.endpoint, sub.p256dh, sub.auth, data)
-        except Exception as exc:
-            log.warning("push send failed: %s", type(exc).__name__)
-            failed = True
-            continue
-        if status in (404, 410):
-            sub.status = "expired"
-        elif status == 429 or status >= 500:
-            failed = True
+    try:
+        status = send_web_push(sub.endpoint, sub.p256dh, sub.auth, data)
+    except Exception as exc:
+        log.warning("push send failed: %s", type(exc).__name__)
+        return False, "push network error"
+
+    if 200 <= status < 300:
+        return True, None
+    if status in (404, 410):
+        sub.status = "expired"
+        db.commit()
+        return True, None
+    if status == 429 or status >= 500:
+        return False, f"push HTTP {status}"
+    sub.status = "failed"
+    event.state = "failed"
+    event.last_error_redacted = f"push permanent HTTP {status}"
     db.commit()
-    return (not failed), (None if not failed else "push provider error")
+    return True, None
 
 
 def process_event(db: Session, event: OutboxEvent) -> None:

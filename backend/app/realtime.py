@@ -53,6 +53,7 @@ class Hub:
         conversation_id: str | None,
         event: dict[str, Any],
         only_principal_id: str | None = None,
+        allowed_principals: set[str] | None = None,
         drop_conversation_for: tuple[str, str] | None = None,
     ) -> None:
         dead: list[int] = []
@@ -60,6 +61,8 @@ class Hub:
             if client.tenant_id != tenant_id:
                 continue
             if only_principal_id and client.principal_id != only_principal_id:
+                continue
+            if allowed_principals is not None and client.principal_id not in allowed_principals:
                 continue
             if conversation_id and conversation_id not in client.conversations:
                 continue
@@ -117,7 +120,7 @@ def _build_event(payload: dict[str, Any]) -> dict[str, Any] | None:
                     "last_read_seq": payload.get("last_read_seq"),
                 },
             }
-        if kind in ("member.changed", "conversation.updated", "access.revoked"):
+        if kind in ("member.changed", "conversation.updated", "access.revoked", "contact.changed"):
             return {
                 "type": kind,
                 "event_id": payload.get("conversation_id", ""),
@@ -126,6 +129,34 @@ def _build_event(payload: dict[str, Any]) -> dict[str, Any] | None:
                 "data": payload,
             }
         return None
+    finally:
+        db.close()
+
+
+def _allowed_principals(conversation_id: str) -> set[str]:
+    """Authoritative membership check performed for every realtime message event."""
+    from sqlalchemy import select
+
+    from .db import SessionLocal
+    from .models import ConversationMembership, Principal, TenantMember, User
+
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            select(ConversationMembership.principal_id)
+            .join(Principal, Principal.id == ConversationMembership.principal_id)
+            .join(TenantMember, (TenantMember.tenant_id == Principal.tenant_id) & (TenantMember.user_id == Principal.user_id))
+            .join(User, User.id == Principal.user_id)
+            .where(
+                ConversationMembership.conversation_id == conversation_id,
+                ConversationMembership.status == "active",
+                Principal.status == "active",
+                Principal.kind == "human",
+                TenantMember.status == "active",
+                User.status == "active",
+            )
+        ).all()
+        return {r[0] for r in rows}
     finally:
         db.close()
 
@@ -147,12 +178,21 @@ def listen_loop(stop: threading.Event) -> None:
                     event = _build_event(payload)
                     if not event or hub.loop is None:
                         continue
+                    allowed = None
+                    if payload.get("kind") in (None, "message", "read.updated") and payload.get("conversation_id"):
+                        allowed = _allowed_principals(payload["conversation_id"])
+                        if not allowed:
+                            continue
+                    only = None
+                    if payload.get("kind") in ("contact.changed", "conversation.updated", "member.changed"):
+                        only = payload.get("principal_id")
                     asyncio.run_coroutine_threadsafe(
                         hub.broadcast(
                             tenant_id=payload.get("tenant_id", ""),
                             conversation_id=payload.get("conversation_id"),
                             event=event,
-                            only_principal_id=payload.get("principal_id") if payload.get("kind") == "read.updated" else None,
+                            only_principal_id=only,
+                            allowed_principals=allowed,
                             drop_conversation_for=(payload["principal_id"], payload["conversation_id"])
                             if payload.get("kind") == "access.revoked" and payload.get("principal_id")
                             else None,

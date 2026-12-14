@@ -15,7 +15,7 @@ from .config import settings
 from .db import SessionLocal
 from .errors import ApiError, api_error_handler, error_body
 from .realtime import hub, start_listener
-from .routers import admin, agent_api, auth, conversations, push
+from .routers import admin, agent_api, auth, contacts_api, conversations, push
 from .routers import realtime as realtime_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -127,7 +127,16 @@ def health_ready() -> JSONResponse:
         return JSONResponse({"status": "not_ready", "error": type(exc).__name__}, status_code=503)
 
 
-for router in (auth.router, auth.me_router, conversations.router, admin.router, admin.platform_router, agent_api.router, push.router):
+for router in (
+    auth.router,
+    auth.me_router,
+    conversations.router,
+    contacts_api.router,
+    admin.router,
+    admin.platform_router,
+    agent_api.router,
+    push.router,
+):
     app.include_router(router, prefix="/api/v1")
 
 app.include_router(realtime_router.router, prefix="/api/v1")

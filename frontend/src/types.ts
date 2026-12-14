@@ -4,6 +4,48 @@ export type Tenant = {
   name: string;
   role: "admin" | "member";
   principal_id: string;
+  contact_policy?: "admin_only" | "mutual_invite";
+};
+
+export type InvitePreview = {
+  tenant_name: string;
+  tenant_slug: string;
+  email_masked: string;
+  role: string;
+  expires_at: string;
+};
+
+export type AdminMember = {
+  user_id: string;
+  principal_id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  status: string;
+};
+
+export type AdminInvitation = {
+  id: string;
+  email: string;
+  role: string;
+  status: "active" | "used" | "expired" | "revoked";
+  expires_at: string;
+  created_at: string;
+};
+
+export type AdminGrant = {
+  id: string;
+  status: string;
+  a: { principal_id: string; display_name: string };
+  b: { principal_id: string; display_name: string };
+};
+
+export type ContactRequestItem = {
+  id: string;
+  status: string;
+  from: { principal_id: string; display_name: string };
+  to: { principal_id: string; display_name: string };
+  created_at: string;
 };
 
 export type Me = {
@@ -20,6 +62,7 @@ export type Member = {
   display_name: string;
   role: string;
   joined_seq: number;
+  last_read_seq?: number;
 };
 
 export type Sender = {

@@ -10,8 +10,8 @@ from ..config import settings
 from ..db import get_db
 from ..deps import check_origin, current_login_session, current_user, limiter, rate_limit, utcnow
 from ..errors import ApiError, forbidden, not_found, unauthenticated
-from ..models import LoginSession, Principal, Tenant, TenantMember, User
-from ..schemas import LoginIn, MeOut, RedeemIn, ResetIn
+from ..models import LoginSession, Principal, PushSubscription, Tenant, TenantMember, User
+from ..schemas import InvitationAcceptIn, LoginIn, MeOut, RedeemIn, ResetIn
 from ..security import (
     hash_password,
     hash_token,
@@ -77,18 +77,29 @@ def _tenant_list(db: Session, user: User) -> list[dict]:
         .where(TenantMember.user_id == user.id, TenantMember.status == "active", Tenant.status == "active")
     ).all()
     return [
-        {"id": t.id, "slug": t.slug, "name": t.name, "role": m.role, "principal_id": p.id}
+        {
+            "id": t.id,
+            "slug": t.slug,
+            "name": t.name,
+            "role": m.role,
+            "principal_id": p.id,
+            "contact_policy": t.contact_policy,
+        }
         for m, t, p in rows
     ]
 
 
-def _invitation_by_token(db: Session, token: str, purpose: str) -> Invitation:
-    inv = db.scalar(select(Invitation).where(Invitation.token_hash == hash_token(token)))
+def _invitation_by_token(db: Session, token: str, purpose: str, lock: bool = False) -> Invitation:
+    query = select(Invitation).where(Invitation.token_hash == hash_token(token))
+    if lock:
+        query = query.with_for_update()
+    inv = db.scalar(query)
     now = utcnow()
     if (
         not inv
         or inv.purpose != purpose
         or inv.used_at is not None
+        or inv.revoked_at is not None
         or inv.expires_at < now
     ):
         raise ApiError(400, "invalid_token", "This link is invalid or has expired")
@@ -99,7 +110,7 @@ def _invitation_by_token(db: Session, token: str, purpose: str) -> Invitation:
 def redeem_invitation(
     payload: RedeemIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> dict:
-    inv = _invitation_by_token(db, payload.token, "invite")
+    inv = _invitation_by_token(db, payload.token, "invite", lock=True)
 
     user = db.scalar(select(User).where(User.normalized_email == normalize_email(inv.intended_email)))
     if user and user.password_hash:
@@ -174,6 +185,80 @@ def redeem_invitation(
     }
 
 
+def _mask_email(email: str) -> str:
+    local, _, domain = email.partition("@")
+    visible = local[:2] if len(local) > 2 else local[:1]
+    return f"{visible}***@{domain}"
+
+
+@router.get("/invitations/preview", dependencies=[Depends(rate_limit("invite_preview", 30, 60))])
+def preview_invitation(token: str, db: Session = Depends(get_db)) -> dict:
+    inv = _invitation_by_token(db, token, "invite")
+    tenant = db.get(Tenant, inv.tenant_id)
+    if not tenant or tenant.status != "active":
+        raise not_found()
+    return {
+        "tenant_name": tenant.name,
+        "tenant_slug": tenant.slug,
+        "email_masked": _mask_email(inv.intended_email),
+        "role": inv.role,
+        "expires_at": inv.expires_at.isoformat(),
+        "purpose": inv.purpose,
+    }
+
+
+@router.post("/invitations/accept", dependencies=[Depends(rate_limit("invite_accept", 20, 60))])
+def accept_invitation(
+    payload: InvitationAcceptIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    inv = _invitation_by_token(db, payload.token, "invite", lock=True)
+    if normalize_email(inv.intended_email) != user.normalized_email:
+        raise ApiError(400, "invalid_token", "This invitation is not for the signed-in account")
+    tenant = db.get(Tenant, inv.tenant_id)
+    if not tenant or tenant.status != "active":
+        raise not_found()
+
+    membership = db.scalar(
+        select(TenantMember)
+        .where(TenantMember.tenant_id == tenant.id, TenantMember.user_id == user.id)
+        .with_for_update()
+    )
+    if membership and membership.status == "disabled":
+        raise ApiError(403, "membership_disabled", "This account is disabled in that organisation")
+    if membership and membership.status == "active":
+        inv.used_at = inv.used_at or utcnow()
+        db.commit()
+        return {"tenant": {"id": tenant.id, "slug": tenant.slug, "name": tenant.name}, "already_member": True}
+
+    if not membership:
+        membership = TenantMember(tenant_id=tenant.id, user_id=user.id, role=inv.role, status="active")
+        db.add(membership)
+    else:
+        membership.role = inv.role if membership.role != "admin" else "admin"
+        membership.status = "active"
+
+    principal = db.scalar(
+        select(Principal).where(
+            Principal.tenant_id == tenant.id, Principal.user_id == user.id, Principal.kind == "human"
+        )
+    )
+    if not principal:
+        principal = Principal(
+            tenant_id=tenant.id, kind="human", user_id=user.id, display_name=user.display_name, status="active"
+        )
+        db.add(principal)
+    else:
+        principal.status = "active"
+
+    inv.used_at = utcnow()
+    audit(db, tenant_id=tenant.id, actor_id=user.id, action="invitation.accept", target_type="invitation", target_id=inv.id, request=request)
+    db.commit()
+    return {"tenant": {"id": tenant.id, "slug": tenant.slug, "name": tenant.name}, "already_member": False}
+
+
 @router.post("/login", dependencies=[Depends(check_origin), Depends(rate_limit("login", 10, 60))])
 def login(payload: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
     user = db.scalar(select(User).where(User.normalized_email == normalize_email(str(payload.email))))
@@ -197,6 +282,10 @@ def logout(
     session: LoginSession = Depends(current_login_session),
 ) -> dict:
     session.revoked_at = utcnow()
+    for sub in db.scalars(
+        select(PushSubscription).where(PushSubscription.session_id == session.id, PushSubscription.status == "active")
+    ):
+        sub.status = "revoked"
     db.commit()
     _clear_auth_cookies(response)
     return {"ok": True}
@@ -204,7 +293,7 @@ def logout(
 
 @router.post("/reset", dependencies=[Depends(check_origin), Depends(rate_limit("reset", 10, 60))])
 def complete_reset(payload: ResetIn, request: Request, db: Session = Depends(get_db)) -> dict:
-    inv = _invitation_by_token(db, payload.token, "reset")
+    inv = _invitation_by_token(db, payload.token, "reset", lock=True)
     user = db.scalar(select(User).where(User.normalized_email == normalize_email(inv.intended_email)))
     if not user or user.status != "active":
         raise ApiError(400, "invalid_token", "This link is invalid or has expired")
@@ -212,6 +301,10 @@ def complete_reset(payload: ResetIn, request: Request, db: Session = Depends(get
     inv.used_at = utcnow()
     for s in db.scalars(select(LoginSession).where(LoginSession.user_id == user.id, LoginSession.revoked_at.is_(None))):
         s.revoked_at = utcnow()
+    for sub in db.scalars(
+        select(PushSubscription).where(PushSubscription.user_id == user.id, PushSubscription.status == "active")
+    ):
+        sub.status = "revoked"
     audit(db, tenant_id=None, actor_id=user.id, action="password.reset", target_type="user", target_id=user.id, request=request)
     db.commit()
     return {"ok": True}
@@ -275,6 +368,10 @@ def revoke_my_session(
     if not s or s.user_id != user.id:
         raise not_found()
     s.revoked_at = utcnow()
+    for sub in db.scalars(
+        select(PushSubscription).where(PushSubscription.session_id == s.id, PushSubscription.status == "active")
+    ):
+        sub.status = "revoked"
     db.commit()
     return {"ok": True}
 
@@ -287,6 +384,10 @@ def revoke_all_sessions(
 ) -> dict:
     for s in db.scalars(select(LoginSession).where(LoginSession.user_id == user.id, LoginSession.revoked_at.is_(None))):
         s.revoked_at = utcnow()
+    for sub in db.scalars(
+        select(PushSubscription).where(PushSubscription.user_id == user.id, PushSubscription.status == "active")
+    ):
+        sub.status = "revoked"
     db.commit()
     _clear_auth_cookies(response)
     return {"ok": True}

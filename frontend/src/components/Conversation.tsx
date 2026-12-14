@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Conversation, Message, Status } from "../types";
+import { ApiError, api } from "../api";
+import type { Contact, Conversation, Message, Status } from "../types";
 import { fmtTime, titleOf } from "./Chats";
 
 function dayLabel(iso: string): string {
@@ -10,6 +11,9 @@ function dayLabel(iso: string): string {
 }
 
 export function ConversationView({
+  tenantId,
+  candidates,
+  onRefresh,
   conversation,
   messages,
   selfPrincipal,
@@ -20,8 +24,13 @@ export function ConversationView({
   onRetry,
   onLoadEarlier,
   onToggleMute,
+  onToggleArchive,
   onLeave,
+  onRead,
 }: {
+  tenantId: string;
+  candidates: Contact[];
+  onRefresh: () => void;
   conversation: Conversation;
   messages: Message[];
   selfPrincipal: string;
@@ -32,7 +41,9 @@ export function ConversationView({
   onRetry: (message: Message) => void;
   onLoadEarlier: () => void;
   onToggleMute: () => void;
+  onToggleArchive: () => void;
   onLeave: () => void;
+  onRead: (seq: number) => void;
 }) {
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -41,6 +52,10 @@ export function ConversationView({
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [rename, setRename] = useState("");
+  const [transferId, setTransferId] = useState("");
+  const [panelError, setPanelError] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
   const title = titleOf(conversation, selfPrincipal);
@@ -65,6 +80,13 @@ export function ConversationView({
   }, [messages.length]);
 
   useEffect(() => {
+    if (!atBottom.current || document.visibilityState !== "visible") return;
+    const latest = messages.filter((m) => !m.localStatus && m.seq !== "0").at(-1);
+    if (latest) onRead(Number(latest.seq));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages.length, conversation.id]);
+
+  useEffect(() => {
     setText("");
     setReplyTo(null);
     setMentions([]);
@@ -77,7 +99,11 @@ export function ConversationView({
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     atBottom.current = near;
-    if (near) setShowJump(false);
+    if (near) {
+      setShowJump(false);
+      const latest = messages.filter((m) => !m.localStatus && m.seq !== "0").at(-1);
+      if (latest) onRead(Number(latest.seq));
+    }
     if (el.scrollTop < 40 && hasMore) onLoadEarlier();
   }
 
@@ -131,8 +157,23 @@ export function ConversationView({
           </span>
         </div>
         <div className="conv-head-actions">
+          {conversation.kind === "group" && (
+            <button
+              className="icon-btn"
+              onClick={() => {
+                setRename(conversation.title ?? "");
+                setPanelOpen(true);
+              }}
+              title="Group details"
+            >
+              ⋯
+            </button>
+          )}
           <button className="icon-btn" onClick={onToggleMute} title={conversation.muted ? "Unmute" : "Mute"}>
             {conversation.muted ? "🔕" : "🔔"}
+          </button>
+          <button className="icon-btn" onClick={onToggleArchive} title="Archive">
+            🗄
           </button>
           {conversation.kind === "group" && (
             <button className="icon-btn" onClick={onLeave} title="Leave group">
@@ -184,6 +225,13 @@ export function ConversationView({
                     {m.sender.kind === "agent" && <span className="ai-tag">AI</span>}
                     <p>{m.content.text}</p>
                     <div className="meta">
+                      {mine &&
+                        conversation.kind === "direct" &&
+                        members.some(
+                          (member) =>
+                            member.principal_id !== selfPrincipal &&
+                            (member.last_read_seq ?? 0) >= Number(m.seq)
+                        ) && <span className="read-flag">Read</span>}
                       <span>{fmtTime(m.created_at)}</span>
                       {mine && m.localStatus === "sending" && <span> · sending</span>}
                       {mine && m.localStatus === "failed" && (
@@ -274,6 +322,123 @@ export function ConversationView({
           </div>
         )}
       </footer>
+
+      {panelOpen && (
+        <div className="modal-backdrop" onClick={() => setPanelOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Group details</h3>
+              <button className="icon-btn" onClick={() => setPanelOpen(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            {panelError && <div className="form-error">{panelError}</div>}
+            <label>
+              Group name
+              <div className="row">
+                <input value={rename} onChange={(e) => setRename(e.target.value)} maxLength={80} />
+                <button
+                  className="secondary small"
+                  disabled={!rename.trim()}
+                  onClick={async () => {
+                    try {
+                      await api.patchConversation(tenantId, conversation.id, { title: rename.trim() });
+                      onRefresh();
+                    } catch (err) {
+                      setPanelError(err instanceof ApiError ? err.message : "Could not rename");
+                    }
+                  }}
+                >
+                  Save
+                </button>
+              </div>
+            </label>
+            <div className="member-list">
+              {members.map((m) => (
+                <div key={m.principal_id} className="member-row">
+                  <span>
+                    {m.display_name} {m.role === "owner" && <span className="role-tag">owner</span>}
+                    {m.kind === "agent" && <span className="ai-tag">AI</span>}
+                  </span>
+                  {m.principal_id !== selfPrincipal && (
+                    <button
+                      className="link"
+                      onClick={async () => {
+                        try {
+                          await api.removeMember(tenantId, conversation.id, m.principal_id);
+                          onRefresh();
+                        } catch (err) {
+                          setPanelError(err instanceof ApiError ? err.message : "Could not remove member");
+                        }
+                      }}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <label>
+              Add members
+              <select
+                value=""
+                onChange={async (e) => {
+                  const pid = e.target.value;
+                  if (!pid) return;
+                  try {
+                    await api.addMembers(tenantId, conversation.id, [pid]);
+                    onRefresh();
+                  } catch (err) {
+                    setPanelError(err instanceof ApiError ? err.message : "Could not add member");
+                  }
+                }}
+              >
+                <option value="">Select a contact…</option>
+                {candidates
+                  .filter((c) => c.kind === "human" && !members.some((m) => m.principal_id === c.principal_id))
+                  .map((c) => (
+                    <option key={c.principal_id} value={c.principal_id}>
+                      {c.display_name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Transfer ownership
+              <div className="row">
+                <select value={transferId} onChange={(e) => setTransferId(e.target.value)}>
+                  <option value="">Select member…</option>
+                  {members
+                    .filter((m) => m.principal_id !== conversation.owner_principal_id)
+                    .map((m) => (
+                      <option key={m.principal_id} value={m.principal_id}>
+                        {m.display_name}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  className="secondary small"
+                  disabled={!transferId}
+                  onClick={async () => {
+                    try {
+                      await api.patchConversation(tenantId, conversation.id, { owner_principal_id: transferId });
+                      setTransferId("");
+                      onRefresh();
+                    } catch (err) {
+                      setPanelError(err instanceof ApiError ? err.message : "Could not transfer ownership");
+                    }
+                  }}
+                >
+                  Transfer
+                </button>
+              </div>
+            </label>
+            <button className="link danger" onClick={onLeave}>
+              Leave group
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

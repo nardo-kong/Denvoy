@@ -21,6 +21,7 @@ from ..models import (
     MessageMention,
     OutboxEvent,
     Principal,
+    PushSubscription,
 )
 from .authz import active_memberships, principals_by_id
 
@@ -80,6 +81,22 @@ def serialize_message(db: Session, message: Message, visible_after: int = 0, inc
     }
 
 
+def _fingerprint(content: dict[str, Any], mention_pids: list[str], reply_to_id: str | None) -> str:
+    return json.dumps(
+        {"content": content, "mentions": sorted(mention_pids), "reply_to": reply_to_id},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _message_fingerprint(db: Session, message: Message) -> str:
+    pids = [
+        m.mentioned_principal_id
+        for m in db.scalars(select(MessageMention).where(MessageMention.message_id == message.id))
+    ]
+    return _fingerprint(message.content_json, pids, message.reply_to_id)
+
+
 def _validate_reply(db: Session, conv: Conversation, reply_to_id: str, visible_after: int) -> Message:
     reply = db.get(Message, reply_to_id)
     if not reply or reply.conversation_id != conv.id:
@@ -117,6 +134,19 @@ def create_message(
 
     # Serialise writers per conversation; the lock is the seq allocator.
     conv = db.execute(select(Conversation).where(Conversation.id == conversation.id).with_for_update()).scalar_one()
+    # Authoritative membership re-check inside the transaction (lock order: conversation, then membership).
+    locked_membership = db.scalar(
+        select(ConversationMembership)
+        .where(
+            ConversationMembership.conversation_id == conv.id,
+            ConversationMembership.principal_id == sender.id,
+            ConversationMembership.status == "active",
+        )
+        .with_for_update()
+    )
+    if not locked_membership:
+        raise ApiError(404, "not_found", "Resource not found")
+    visible_after = locked_membership.joined_seq
 
     existing = db.scalar(
         select(Message).where(
@@ -126,7 +156,7 @@ def create_message(
         )
     )
     if existing:
-        if content_text(existing.content_json) == text_value and existing.content_json.get("type") == content.get("type"):
+        if _message_fingerprint(db, existing) == _fingerprint(content, mention_ids(mentions), reply_to_id):
             return existing, False
         raise ApiError(409, "idempotency_conflict", "client_message_id was already used with different content")
 
@@ -176,7 +206,7 @@ def create_message(
                 Message.client_message_id == client_message_id,
             )
         )
-        if existing and content_text(existing.content_json) == text_value:
+        if existing and _message_fingerprint(db, existing) == _fingerprint(content, mention_ids(mentions), reply_to_id):
             return existing, False
         raise ApiError(409, "idempotency_conflict", "Concurrent message with the same client_message_id") from None
 
@@ -194,6 +224,16 @@ def create_message(
     if sender.kind == "human":
         _enqueue_agent_deliveries(db, conv=conv, message=message, sender=sender, mention_pids=mention_pids)
     _enqueue_push_deliveries(db, conv=conv, message=message, sender=sender)
+    # New activity restores an archived chat in every member's list.
+    db.execute(
+        ConversationMembership.__table__.update()
+        .where(
+            ConversationMembership.conversation_id == conv.id,
+            ConversationMembership.status == "active",
+            ConversationMembership.archived.is_(True),
+        )
+        .values(archived=False)
+    )
 
     # Transactional wake-up; listeners re-read durable state.
     db.execute(
@@ -263,6 +303,7 @@ def _enqueue_agent_deliveries(
             else None,
             "context_ref": {"id": context.context_ref, "version": context.version} if context else None,
             "delivery_mode": grant.delivery_mode,
+            "grant_revision": grant.revision,
         }
         db.add(
             OutboxEvent(
@@ -291,31 +332,40 @@ def _enqueue_push_deliveries(db: Session, *, conv: Conversation, message: Messag
         principal = db.get(Principal, m.principal_id)
         if not principal or principal.kind != "human" or not principal.user_id:
             continue
-        db.add(
-            OutboxEvent(
-                tenant_id=conv.tenant_id,
-                kind="push",
-                aggregate_id=message.id,
-                conversation_id=conv.id,
-                payload={
-                    "user_id": principal.user_id,
-                    "principal_id": principal.id,
-                    "conversation_id": conv.id,
-                    "message_id": message.id,
-                    "seq": str(message.seq),
-                    "tenant_id": conv.tenant_id,
-                },
-                target_type="push",
-                target_id=principal.user_id,
-                dedupe_key=f"push:{message.id}:{principal.id}",
+        subs = db.scalars(
+            select(PushSubscription).where(
+                PushSubscription.user_id == principal.user_id,
+                PushSubscription.tenant_id == conv.tenant_id,
+                PushSubscription.status == "active",
             )
         )
+        for sub in subs:
+            db.add(
+                OutboxEvent(
+                    tenant_id=conv.tenant_id,
+                    kind="push",
+                    aggregate_id=message.id,
+                    conversation_id=conv.id,
+                    payload={
+                        "user_id": principal.user_id,
+                        "principal_id": principal.id,
+                        "conversation_id": conv.id,
+                        "message_id": message.id,
+                        "subscription_id": sub.id,
+                        "seq": str(message.seq),
+                        "tenant_id": conv.tenant_id,
+                    },
+                    target_type="push",
+                    target_id=sub.id,
+                    dedupe_key=f"push:{message.id}:{principal.id}:{sub.id}",
+                )
+            )
 
 
-def latest_message(db: Session, conversation_id: str) -> Message | None:
+def latest_message(db: Session, conversation_id: str, after_seq: int = 0) -> Message | None:
     return db.scalar(
         select(Message)
-        .where(Message.conversation_id == conversation_id)
+        .where(Message.conversation_id == conversation_id, Message.seq > after_seq)
         .order_by(Message.seq.desc())
         .limit(1)
     )
@@ -352,6 +402,7 @@ def members_public(db: Session, conversation_id: str) -> list[dict[str, Any]]:
                 "display_name": p.display_name,
                 "role": m.role,
                 "joined_seq": m.joined_seq,
+                "last_read_seq": m.last_read_seq,
             }
         )
     return out

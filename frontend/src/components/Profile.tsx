@@ -1,4 +1,5 @@
 import type { Me, SessionInfo, Tenant } from "../types";
+import { PlatformSection } from "./Platform";
 import type { PushState } from "../pwa";
 
 export function Profile({
@@ -54,6 +55,8 @@ export function Profile({
           </div>
         </div>
       </section>
+
+      {me.is_platform_operator && <PlatformSection />}
 
       <section className="section">
         <h3>Organisation</h3>

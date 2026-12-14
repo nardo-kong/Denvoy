@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..deps import current_user, limiter, rate_limit
+from ..deps import current_login_session, current_user, limiter, rate_limit
 from ..errors import ApiError
-from ..models import OutboxEvent, PushSubscription, User
+from ..models import LoginSession, OutboxEvent, PushSubscription, User
 from ..schemas import PushSubscribeIn, PushTestIn
 from ..services import authz
 from ..services.push import endpoint_is_safe
@@ -29,6 +29,7 @@ def subscribe(
     tenant_id: str,
     payload: PushSubscribeIn,
     user: User = Depends(current_user),
+    session: LoginSession = Depends(current_login_session),
     db: Session = Depends(get_db),
 ) -> dict:
     authz.require_member(db, tenant_id, user)
@@ -41,12 +42,10 @@ def subscribe(
 
     existing = db.scalar(select(PushSubscription).where(PushSubscription.endpoint == payload.endpoint))
     if existing:
-        if existing.user_id != user.id:
-            # An endpoint belongs to exactly one account; reassign only after removing old binding.
-            existing.status = "revoked"
-            existing = None
-    if existing:
+        # Atomic transfer: the endpoint belongs to exactly one account/session.
+        existing.user_id = user.id
         existing.tenant_id = tenant_id
+        existing.session_id = session.id
         existing.p256dh = payload.keys["p256dh"]
         existing.auth = payload.keys["auth"]
         existing.device_id = payload.device_id
@@ -57,6 +56,7 @@ def subscribe(
         sub = PushSubscription(
             user_id=user.id,
             tenant_id=tenant_id,
+            session_id=session.id,
             device_id=payload.device_id,
             endpoint=payload.endpoint,
             p256dh=payload.keys["p256dh"],
@@ -103,23 +103,26 @@ def send_test(
     ).all()
     if not subs:
         raise ApiError(409, "no_subscription", "No push subscription is registered for this device")
-    event = OutboxEvent(
-        tenant_id=tenant_id,
-        kind="push",
-        aggregate_id=None,
-        conversation_id=None,
-        payload={
-            "user_id": user.id,
-            "principal_id": None,
-            "conversation_id": None,
-            "message_id": None,
-            "tenant_id": tenant_id,
-            "test": True,
-        },
-        target_type="push",
-        target_id=user.id,
-        dedupe_key=f"push-test:{uuid.uuid4()}",
-    )
-    db.add(event)
+    for sub in subs:
+        db.add(
+            OutboxEvent(
+                tenant_id=tenant_id,
+                kind="push",
+                aggregate_id=None,
+                conversation_id=None,
+                payload={
+                    "user_id": user.id,
+                    "principal_id": None,
+                    "conversation_id": None,
+                    "message_id": None,
+                    "subscription_id": sub.id,
+                    "tenant_id": tenant_id,
+                    "test": True,
+                },
+                target_type="push",
+                target_id=sub.id,
+                dedupe_key=f"push-test:{uuid.uuid4()}:{sub.id}",
+            )
+        )
     db.commit()
     return {"queued": True, "subscriptions": len(subs)}

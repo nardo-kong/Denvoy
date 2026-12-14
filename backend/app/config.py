@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     public_origin: str = "http://localhost:8080"
     trusted_origins: str = "http://localhost:8080,http://127.0.0.1:8080"
     app_secret_key: str = ""
-    webhook_allow_private: bool = True
+    webhook_allow_private: bool = False
 
     session_idle_days: int = 7
     session_absolute_days: int = 30
@@ -56,6 +56,8 @@ class Settings(BaseSettings):
                 raise RuntimeError("public_origin must be https in production")
             if not self.vapid_public_key or not self.vapid_private_key:
                 raise RuntimeError("VAPID keys are required in production")
+            if self.webhook_allow_private:
+                raise RuntimeError("webhook_allow_private must be false in production")
 
 
 @lru_cache
