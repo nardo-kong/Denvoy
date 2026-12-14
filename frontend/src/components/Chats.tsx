@@ -28,6 +28,9 @@ export function Chats({
   loading,
   showArchived,
   onToggleArchived,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
   conversations: Conversation[];
   activeId: string | null;
@@ -37,6 +40,9 @@ export function Chats({
   loading: boolean;
   showArchived: boolean;
   onToggleArchived: () => void;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }) {
   const [query, setQuery] = useState("");
   const filtered = useMemo(() => {
@@ -110,6 +116,11 @@ export function Chats({
             </button>
           );
         })}
+        {hasMore && !query && (
+          <button className="secondary load-more" onClick={onLoadMore} disabled={loadingMore}>
+            {loadingMore ? "Loading…" : "Load more"}
+          </button>
+        )}
       </div>
     </div>
   );

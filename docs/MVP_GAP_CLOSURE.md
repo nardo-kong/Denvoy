@@ -20,13 +20,13 @@ marked PARTIAL/NOT RUN below still block formal sign-off. Gate B/C are NOT START
 | MVP-06 contact refresh | PASS | `contact.changed` WS + refetch; Playwright sees contacts after grants |
 | MVP-07 auth token safety | PARTIAL | row locks, 20-way concurrent redeem, single-use; log/referrer redaction reviewed, not scanned |
 | MVP-08 account/session isolation | PARTIAL | cross-tab sign-out/account switch scripted and passing; logout network-failure path not changed/tested |
-| MVP-09 Chats list | PARTIAL | search/unread/archive filter; >50 chats pagination not E2E |
+| MVP-09 Chats list | PARTIAL | search/unread/archive; 55-chat backend pagination + Load more exists; scroll/UI case not E2E |
 | MVP-10 direct chat | PASS | Playwright A→B DM in both contexts without reload; canonical DM test |
 | MVP-11 group details | PARTIAL | Playwright create/send/3 members; rename/add/remove/transfer/leave UI not E2E; 50-member limit not run |
 | MVP-12 composer | PARTIAL | IME guard, mentions, quotes, 8k limit; UI mention/edit-residue not E2E |
 | MVP-13 history | PARTIAL | 150-message backend pagination; scroll position/forced gap not E2E |
 | MVP-14 read/unread | PARTIAL | monotonic read test; Playwright DM peer "Read"; background/two-device not run |
-| MVP-15 preferences | PARTIAL | mute/archive API + UI; new-message unarchive; dual-device not run |
+| MVP-15 preferences | PARTIAL | Playwright archive/hide/restore + mute/unmute; new-message unarchive/dual-device not run |
 | MVP-16 responsive/i18n | PARTIAL | 360/390/768/1024/1440 screenshots; no language switch; no real-device keyboard |
 
 ## Bug tickets

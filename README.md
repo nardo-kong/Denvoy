@@ -82,7 +82,7 @@ No SQL, curl or API calls are needed for this flow.
 Integration tests run against real PostgreSQL, never SQLite:
 
 ```bash
-make test        # isolated tmpfs PostgreSQL (project denvoy-test), 27 tests
+make test        # isolated tmpfs PostgreSQL (project denvoy-test), 28 tests
 make e2e         # Playwright, multi-context, against the configured HTTPS URL
 ```
 
@@ -101,7 +101,7 @@ docker run --rm --network denvoy-test_default -v "$PWD":/repo -w /repo/backend \
 docker compose -p denvoy-test -f docker-compose.test.yml down -v
 ```
 
-Current suite: 27 tests covering auth,
+Current suite: 28 tests covering auth,
 CSRF, tenant isolation, invitation binding, canonical DMs, idempotent and concurrent sends, group
 history boundaries, member removal, read cursors, pagination, mention validation, agent credentials,
 signed webhook delivery, credential revocation and WebSocket handshake.

@@ -185,7 +185,7 @@ export function ConversationView({
 
       {status !== "online" && (
         <div className={`conn-banner ${status}`}>
-          {status === "connecting" ? "Reconnecting…" : "You are offline. Messages will retry when the connection returns."}
+          {status === "connecting" ? "Reconnecting…" : "You are offline. Reconnect, then retry any message that failed to send."}
         </div>
       )}
 

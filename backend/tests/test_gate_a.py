@@ -281,3 +281,55 @@ def test_contact_invite_is_blocked_when_policy_switches_back_to_admin_only(app):
     ).status_code == 200
     r = b.post(f"/api/v1/tenants/{tenant_id}/contact-invites/redeem", json={"token": token})
     assert r.status_code == 403, r.text
+
+
+def test_chat_list_paginates_more_than_50_conversations(app):
+    from datetime import UTC, datetime, timedelta
+
+    from app.db import SessionLocal
+    from app.models import Conversation, ConversationMembership
+
+    admin, tenant_id, _ = make_tenant(app, "many-chats", "admin@many-chats.test", "Many Chats")
+    bride = invite_member(admin, tenant_id, "bride@many-chats.test")
+    bride_p = principal_id(bride)
+
+    db = SessionLocal()
+    try:
+        start = datetime.now(UTC) - timedelta(hours=1)
+        for i in range(55):
+            conv = Conversation(
+                tenant_id=tenant_id,
+                kind="group",
+                title=f"Chat {i:02d}",
+                owner_principal_id=bride_p,
+                next_seq=1,
+                last_activity_at=start + timedelta(minutes=i),
+            )
+            db.add(conv)
+            db.flush()
+            db.add(
+                ConversationMembership(
+                    tenant_id=tenant_id,
+                    conversation_id=conv.id,
+                    principal_id=bride_p,
+                    role="owner",
+                    joined_seq=0,
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+    seen: list[str] = []
+    cursor = None
+    for _ in range(5):
+        url = f"/api/v1/tenants/{tenant_id}/conversations?include_archived=true&limit=20"
+        if cursor:
+            url += f"&cursor={cursor}"
+        page = bride.get(url).json()
+        seen += [c["id"] for c in page["items"]]
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert len(seen) == 55
+    assert len(set(seen)) == 55

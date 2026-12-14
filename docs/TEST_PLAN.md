@@ -12,8 +12,8 @@ project `denvoy-test`) and never touches the live Compose database.
 
 | Layer | Command | Current |
 |---|---|---|
-| Backend integration (real PostgreSQL) | `make test` | 27 tests, 20.55 s |
-| Playwright multi-context E2E | `make e2e` | 1 passed, 21.1 s; onboarding/contact/DM/group/cross-tab |
+| Backend integration (real PostgreSQL) | `make test` | 28 tests, 24.56 s |
+| Playwright multi-context E2E | `make e2e` | 1 passed, 21.1 s; onboarding/contact/DM/group/archive/mute/cross-tab |
 | API smoke | `make smoke` (after `make seed`) | demo data only |
 | Load | not implemented | NOT RUN |
 | Fault injection | not implemented | NOT RUN |
@@ -42,8 +42,8 @@ project `denvoy-test`) and never touches the live Compose database.
 | A15 | `test_last_message_does_not_leak_pre_join_history` |
 | A16 | Playwright group create/send; rename/transfer not E2E |
 | A17 | mention/quote pytest; UI picker manual |
-| A18 | 150-message backend pagination test; UI not run |
-| A19 | archive/mute backend + UI; dual-device NOT RUN |
+| A18 | 150-message and 55-chat backend pagination; Load more UI present; scroll test NOT RUN |
+| A19 | Playwright archive/hide/restore + mute/unmute; dual-device NOT RUN |
 | A20 | five viewport screenshots captured; language switch and real devices NOT RUN |
 | A21 | cross-tenant pytest; XSS/CSRF negative partial |
 | A22 | scripted in `gate-a.spec.ts`: second tab signs out, first tab must leave the account, then login B |

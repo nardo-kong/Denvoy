@@ -1,6 +1,6 @@
 # Acceptance report — Gate A (Human Messaging MVP)
 
-Date: 2026-12-14 · Release: `v0.1.0-gate-a` (annotated tag; see `git show`)
+Date: 2026-12-14 · Release: `v0.1.1-gate-a` (annotated tag; see `git show`)
 Environment: Linux 2 vCPU / 7 GB, Docker 29.1.3, Compose 2.40.3, PostgreSQL 17,
 Python 3.12, Node 22. Public test URL: `https://wmhotel.tail05ae80.ts.net`
 (Tailscale Funnel, synthetic data only).
@@ -14,8 +14,8 @@ Nothing here is approved for real customer data or as a WhatsApp replacement.
 
 | What | Command | Result |
 |---|---|---|
-| Backend integration, isolated DB | `make test` (project `denvoy-test`, tmpfs, `messenger_test`) | **27 passed** in 20.55 s |
-| Backend, existing dev DB | `docker exec … .venv/bin/pytest -q` | 27 passed |
+| Backend integration, isolated DB | `make test` (project `denvoy-test`, tmpfs, `messenger_test`) | **28 passed** in 24.56 s |
+| Backend, existing dev DB | `docker exec … .venv/bin/pytest -q` | 28 passed |
 | Playwright, 4 browser contexts, public HTTPS | `make e2e` | **1 passed** in 21.1 s |
 | Screenshots | `docs/qa/gate-a-{360,390,768,1024,1440,desktop,mobile}.png` | captured from the passing run |
 | Migration | `alembic current` in container | `393f2031bbfe (head)` |
@@ -54,8 +54,8 @@ scope is listed as PARTIAL.
 | A15 | PASS | `test_last_message_does_not_leak_pre_join_history`; rejoin epoch behavior covered |
 | A16 | PARTIAL | Playwright group create/send/3 members; rename/add/remove/transfer/leave UI exists but is not E2E-tested; 50-member limit not exercised |
 | A17 | PARTIAL | structure/mention membership and quote visibility tests; UI mention picker/manual-@/edit-residue not E2E |
-| A18 | PARTIAL | 150-message backend pagination test (no duplicates, 3 pages); >50 chats UI and scroll-position case not run |
-| A19 | PARTIAL | mute/archive API and UI controls; new-message unarchive; dual-device persistence not run |
+| A18 | PARTIAL | 150-message and 55-chat backend pagination tests (no duplicates); Chats has Load more; scroll-position/read-old-message E2E not run |
+| A19 | PARTIAL | Playwright archives/hides/restores and mutes/unmutes the group; new-message unarchive and dual-device persistence not run |
 | A20 | PARTIAL | 360/390/768/1024/1440 screenshots from the passing run; no language switch yet; no real iPhone/Android keyboard/safe-area run |
 | A21 | PARTIAL | cross-tenant/negative contact and message tests; no full XSS/CSRF/Origin scan |
 | A22 | PARTIAL | cross-tab sign-out/account switch scripted and passing; pending old requests and tenant-switch mid-send not separately tested |
@@ -111,7 +111,7 @@ availability, not passed.
 
 ```bash
 cd /home/nardo/Projects/Denvoy
-make test                 # 27 passed, isolated tmpfs PostgreSQL
+make test                 # 28 passed, isolated tmpfs PostgreSQL
 make e2e                  # Playwright, requires E2E_SEED_PASSWORD and HTTPS URL
 docker compose exec -T api alembic current
 curl -s https://<test-host>/health/ready

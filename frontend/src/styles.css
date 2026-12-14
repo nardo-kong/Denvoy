@@ -1190,3 +1190,8 @@ button.link.danger {
   color: var(--accent);
   font-weight: 600;
 }
+
+.load-more {
+  display: block;
+  margin: 8px auto 16px;
+}

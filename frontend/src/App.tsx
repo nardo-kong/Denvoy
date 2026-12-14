@@ -70,6 +70,8 @@ export default function App() {
   const [pushState, setPushState] = useState<PushState>("unsupported");
   const [toast, setToast] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
+  const [listLoadingMore, setListLoadingMore] = useState(false);
+  const [convCursor, setConvCursor] = useState<string | null>(null);
   const [invite, setInvite] = useState<string | null>(inviteFromUrl("invite"));
   const [contactInvite, setContactInvite] = useState<string | null>(
     new URLSearchParams(location.search).get("contact")
@@ -125,14 +127,33 @@ export default function App() {
   const loadConversations = useCallback(async (t: Tenant) => {
     setListLoading(true);
     try {
-      const data = await api.conversations(t.id);
+      const data = await api.conversations(t.id, true);
       setConversations(data.items);
+      setConvCursor(data.next_cursor);
     } catch (err) {
       if (err instanceof ApiError && err.code !== "unauthenticated") showToast("Could not load conversations");
     } finally {
       setListLoading(false);
     }
   }, [showToast]);
+
+  const loadMoreConversations = useCallback(async () => {
+    const t = tenantRef.current;
+    if (!t || !convCursor || listLoadingMore) return;
+    setListLoadingMore(true);
+    try {
+      const data = await api.conversations(t.id, true, convCursor);
+      setConversations((prev) => {
+        const ids = new Set(prev.map((c) => c.id));
+        return [...prev, ...data.items.filter((c) => !ids.has(c.id))];
+      });
+      setConvCursor(data.next_cursor);
+    } catch {
+      showToast("Could not load more conversations");
+    } finally {
+      setListLoadingMore(false);
+    }
+  }, [convCursor, listLoadingMore, showToast]);
 
   const openConversation = useCallback(
     async (id: string) => {
@@ -579,7 +600,7 @@ export default function App() {
         </header>
 
         {view !== "chats" && <div className="side-scroll">{renderSide(me, tenant)}</div>}
-        {view === "chats" && <Chats conversations={conversations} activeId={active?.id ?? null} selfPrincipal={tenant.principal_id} onOpen={openConversation} onNewChat={() => setView("contacts")} loading={listLoading} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} />}
+        {view === "chats" && <Chats conversations={conversations} activeId={active?.id ?? null} selfPrincipal={tenant.principal_id} onOpen={openConversation} onNewChat={() => setView("contacts")} loading={listLoading} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} hasMore={!!convCursor} loadingMore={listLoadingMore} onLoadMore={loadMoreConversations} />}
 
         <nav className="tabbar">
           <button className={view === "chats" ? "active" : ""} onClick={() => setView("chats")}>

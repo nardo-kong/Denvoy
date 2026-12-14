@@ -74,9 +74,10 @@ export const api = {
   revokeSession: (id: string) => request(`/me/sessions/${id}`, { method: "DELETE" }),
   revokeAll: () => request("/me/sessions/revoke-all", { method: "POST" }),
 
-  conversations: (tenantId: string, includeArchived = false) =>
+  conversations: (tenantId: string, includeArchived = false, cursor: string | null = null) =>
     request<{ items: Conversation[]; next_cursor: string | null }>(
-      `/tenants/${tenantId}/conversations?include_archived=${includeArchived}`
+      `/tenants/${tenantId}/conversations?include_archived=${includeArchived}` +
+        (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "")
     ),
   conversation: (tenantId: string, id: string) =>
     request<{ conversation: Conversation & { members: Member[] } }>(
