@@ -19,6 +19,9 @@ Integration API, signed webhooks, a reference Echo Agent and Docker Compose depl
   contact links (an admin can switch to `admin_only`).
 - Direct and group conversations, membership epochs (history visible only from join), owner transfer,
   mute/archive preferences, structured mentions, quotes, read cursors, unread counts.
+- Interactive cards: Agent-sent `CardContent` with markdown, facts, sources, dividers, status and
+  action buttons; a safe declarative React renderer, signed `message.action_invoked` webhooks,
+  action state sync across devices, expiry and duplicate protection. See `docs/INTERACTIVE_MESSAGES.md`.
 - Message send with per-conversation `seq`, idempotency by `client_message_id`, optimistic UI with
   retry, history pagination, WebSocket live updates with reconnect and periodic reconciliation.
 - Durable PostgreSQL outbox with retries/backoff, dead-letter handling and admin replay.
@@ -165,7 +168,7 @@ See [docs/security.md](docs/security.md) for the threat model and remaining gaps
 - Elli and SF connectors are not implemented; only the Echo reference connector ships.
 - psycopg is LGPL-3.0-only; using it as a library is recorded in `LICENSE_INVENTORY.md` and needs the
   product owner's sign-off (or a swap to a permissive driver).
-- Playwright E2E covers Gate A onboarding, contacts, DM and group chat; Gate B/C (real-device push, load, connectors) are not run.
+- Playwright E2E covers Gate A onboarding, contacts, DM and group chat; interactive cards are covered by backend tests and live staging screenshots. Gate B/C (real-device push, load, connectors) are not run.
 
 ## License
 

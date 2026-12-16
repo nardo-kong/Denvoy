@@ -274,8 +274,12 @@ def _deliver_push(db: Session, event: OutboxEvent) -> tuple[bool, str | None]:
         return True, None
 
     note = {
-        "title": "Denvoy",
-        "body": "You have a new message" if not payload.get("test") else "Test notification",
+        "title": str(payload.get("sender_name") or "Denvoy"),
+        "body": (
+            "Test notification"
+            if payload.get("test")
+            else (str(payload.get("preview") or "You have a new message")[:180])
+        ),
         "tenant_id": payload.get("tenant_id"),
         "conversation_id": payload.get("conversation_id"),
         "message_id": payload.get("message_id"),

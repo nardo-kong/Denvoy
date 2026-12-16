@@ -24,7 +24,9 @@ tokens. Errors are:
 | `GET/PATCH /tenants/{t}/conversations/{id}` | detail, rename, owner transfer |
 | `GET/POST /…/members`, `DELETE /…/members/{principal}` | membership |
 | `GET /…/messages?before_seq=|after_seq=&limit=` | history |
-| `POST /…/messages` | `{client_message_id, content, mentions, reply_to_message_id}` |
+| `POST /…/messages` | `{client_message_id, content, mentions, reply_to_message_id}`; content is text or card |
+| `POST /…/messages/{m}/actions/{action_id}` | human invokes a card action (membership + message + agent grant + expiry checked) |
+| `GET /…/messages/{m}/actions` | current actor's action states |
 | `PUT /…/read-state` | monotonic `last_read_seq` |
 | `PATCH /…/preferences` | `muted`, `archived` |
 | `POST/DELETE /tenants/{t}/push/subscriptions`, `POST /push/test` | Web Push |
@@ -50,7 +52,8 @@ Message responses use `seq` as a decimal string to avoid JS precision loss.
 | `GET /agent/me` | identity + scopes |
 | `GET /agent/conversations` | only granted conversations; optional `context_ref` |
 | `GET /agent/conversations/{id}/messages?after_seq=` | granted history |
-| `POST /agent/conversations/{id}/messages` | `{idempotency_key, content, reply_to_message_id?}`; proactive sends omit `reply_to` |
+| `POST /agent/conversations/{id}/messages` | `{idempotency_key, content, reply_to_message_id?}`; content is text or card; proactive sends omit `reply_to` |
+| `POST /agent/conversations/{c}/messages/{m}/actions/{action_id}/status` | agent updates action status: pending/submitted/completed/failed/expired |
 | `GET /agent/conversations/{id}/members` | minimal member list |
 | `GET /agent/identity-links/{principal_id}` | verified external subject, or `unlinked` |
 

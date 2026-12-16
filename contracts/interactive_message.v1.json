@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://denvoy.local/contracts/interactive_message.v1.json",
+  "title": "Denvoy MessageContent v1",
+  "description": "Frozen shared contract. TextContent is unchanged; CardContent is declarative only. Renderers MUST NOT execute HTML or JavaScript from card data.",
+  "oneOf": [
+    { "$ref": "#/$defs/text" },
+    { "$ref": "#/$defs/card" }
+  ],
+  "$defs": {
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "version", "text"],
+      "properties": {
+        "type": { "const": "text" },
+        "version": { "const": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8000 }
+      }
+    },
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "version", "fallback_text", "blocks"],
+      "properties": {
+        "type": { "const": "card" },
+        "version": { "const": 1 },
+        "title": { "type": ["string", "null"], "maxLength": 120 },
+        "fallback_text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": { "$ref": "#/$defs/block" }
+        }
+      }
+    },
+    "block": {
+      "oneOf": [
+        { "$ref": "#/$defs/text_block" },
+        { "$ref": "#/$defs/markdown_block" },
+        { "$ref": "#/$defs/facts_block" },
+        { "$ref": "#/$defs/source_block" },
+        { "$ref": "#/$defs/divider_block" },
+        { "$ref": "#/$defs/status_block" },
+        { "$ref": "#/$defs/actions_block" }
+      ]
+    },
+    "text_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "text" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8000 }
+      }
+    },
+    "markdown_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "markdown" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8000 }
+      }
+    },
+    "facts_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "items"],
+      "properties": {
+        "type": { "const": "facts" },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "value"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "value": { "type": "string", "minLength": 1, "maxLength": 1000 }
+            }
+          }
+        }
+      }
+    },
+    "source_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "title", "url"],
+      "properties": {
+        "type": { "const": "source" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "url": { "type": "string", "pattern": "^https?://" },
+        "snippet": { "type": ["string", "null"], "maxLength": 1000 }
+      }
+    },
+    "divider_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": { "type": { "const": "divider" } }
+    },
+    "status_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "status"],
+      "properties": {
+        "type": { "const": "status" },
+        "status": { "enum": ["pending", "submitted", "completed", "failed", "expired"] },
+        "label": { "type": ["string", "null"], "maxLength": 120 }
+      }
+    },
+    "actions_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "actions"],
+      "properties": {
+        "type": { "const": "actions" },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/action" }
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "style": { "enum": ["primary", "secondary", "danger"], "default": "secondary" },
+        "value": {
+          "type": "object",
+          "description": "Opaque action payload. The workflow runtime, not the LLM, creates any authorization token here.",
+          "maxProperties": 20,
+          "additionalProperties": true
+        },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}

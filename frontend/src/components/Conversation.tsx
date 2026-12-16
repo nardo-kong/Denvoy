@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../api";
 import type { Contact, Conversation, Message, Status } from "../types";
 import { fmtTime, titleOf } from "./Chats";
+import { CardRenderer, isCardContent } from "../card";
 
 function dayLabel(iso: string): string {
   const d = new Date(iso);
@@ -27,6 +28,8 @@ export function ConversationView({
   onToggleArchive,
   onLeave,
   onRead,
+  onAction,
+  actionBusy,
 }: {
   tenantId: string;
   candidates: Contact[];
@@ -44,6 +47,8 @@ export function ConversationView({
   onToggleArchive: () => void;
   onLeave: () => void;
   onRead: (seq: number) => void;
+  onAction: (message: Message, actionId: string) => void;
+  actionBusy?: string | null;
 }) {
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -223,7 +228,16 @@ export function ConversationView({
                       </div>
                     )}
                     {m.sender.kind === "agent" && <span className="ai-tag">AI</span>}
-                    <p>{m.content.text}</p>
+                    {isCardContent(m.content) ? (
+                      <CardRenderer
+                        content={m.content}
+                        states={m.action_states ?? {}}
+                        busyAction={actionBusy ?? null}
+                        onAction={(actionId) => onAction(m, actionId)}
+                      />
+                    ) : (
+                      <p>{m.content.text}</p>
+                    )}
                     <div className="meta">
                       {mine &&
                         conversation.kind === "direct" &&

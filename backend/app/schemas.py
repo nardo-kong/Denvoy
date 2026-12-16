@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Union
 
 from email_validator import EmailNotValidError, validate_email
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 
 def _check_email(value: str) -> str:
@@ -143,6 +143,110 @@ class TextContent(BaseModel):
         return v
 
 
+class CardTextBlock(BaseModel):
+    type: Literal["text", "markdown"]
+    text: str = Field(min_length=1, max_length=8000)
+
+    @field_validator("text")
+    @classmethod
+    def not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("card text must not be blank")
+        return v
+
+
+class FactItem(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+    value: str = Field(min_length=1, max_length=1000)
+
+
+class FactsBlock(BaseModel):
+    type: Literal["facts"] = "facts"
+    items: list[FactItem] = Field(min_length=1, max_length=40)
+
+
+class SourceBlock(BaseModel):
+    type: Literal["source"] = "source"
+    title: str = Field(min_length=1, max_length=300)
+    url: str = Field(min_length=1, max_length=2000)
+    snippet: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def http_url(cls, v: str) -> str:
+        from urllib.parse import urlparse
+
+        parsed = urlparse(v.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("source.url must be an http(s) URL")
+        return v.strip()
+
+
+class DividerBlock(BaseModel):
+    type: Literal["divider"] = "divider"
+
+
+class StatusBlock(BaseModel):
+    type: Literal["status"] = "status"
+    status: Literal["pending", "submitted", "completed", "failed", "expired"]
+    label: str | None = Field(default=None, max_length=120)
+
+
+class ActionButton(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")
+    label: str = Field(min_length=1, max_length=80)
+    style: Literal["primary", "secondary", "danger"] = "secondary"
+    value: dict[str, Any] = Field(default_factory=dict)
+    expires_at: datetime | None = None
+
+    @field_validator("value")
+    @classmethod
+    def small_value(cls, v: dict[str, Any]) -> dict[str, Any]:
+        import json
+
+        if len(json.dumps(v, ensure_ascii=False)) > 4000:
+            raise ValueError("action value is too large")
+        return v
+
+
+class ActionsBlock(BaseModel):
+    type: Literal["actions"] = "actions"
+    actions: list[ActionButton] = Field(min_length=1, max_length=10)
+
+
+CardBlock = Annotated[
+    Union[CardTextBlock, FactsBlock, SourceBlock, DividerBlock, StatusBlock, ActionsBlock],
+    Field(discriminator="type"),
+]
+
+
+class CardContent(BaseModel):
+    type: Literal["card"] = "card"
+    version: Literal[1] = 1
+    title: str | None = Field(default=None, max_length=120)
+    fallback_text: str = Field(min_length=1, max_length=2000)
+    blocks: list[CardBlock] = Field(min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def unique_action_ids(self) -> "CardContent":
+        ids: list[str] = []
+        actions = 0
+        for block in self.blocks:
+            if isinstance(block, ActionsBlock):
+                actions += len(block.actions)
+                ids.extend(a.id for a in block.actions)
+        if actions > 10:
+            raise ValueError("card has more than 10 actions")
+        if len(ids) != len(set(ids)):
+            raise ValueError("action ids must be unique within a card")
+        if not self.fallback_text.strip():
+            raise ValueError("fallback_text must not be blank")
+        return self
+
+
+MessageContent = Annotated[Union[TextContent, CardContent], Field(discriminator="type")]
+
+
 class MentionIn(BaseModel):
     principal_id: str
     span_start: int | None = None
@@ -151,9 +255,19 @@ class MentionIn(BaseModel):
 
 class MessageIn(BaseModel):
     client_message_id: str = Field(min_length=8, max_length=64)
-    content: TextContent
+    content: MessageContent
     mentions: list[MentionIn] = Field(default_factory=list, max_length=50)
     reply_to_message_id: str | None = None
+
+
+class ActionInvokeIn(BaseModel):
+    client_action_id: str | None = Field(default=None, min_length=4, max_length=64)
+
+
+class ActionStatusIn(BaseModel):
+    actor_principal_id: str = Field(min_length=1, max_length=64)
+    status: Literal["pending", "submitted", "completed", "failed", "expired"]
+    result: dict[str, Any] = Field(default_factory=dict)
 
 
 class ReadStateIn(BaseModel):
@@ -256,7 +370,7 @@ class TenantCreateIn(BaseModel):
 
 class AgentSendIn(BaseModel):
     idempotency_key: str = Field(min_length=4, max_length=120)
-    content: TextContent
+    content: MessageContent
     reply_to_message_id: str | None = None
 
 

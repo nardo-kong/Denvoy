@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Conversation } from "../types";
+import { messagePreview } from "../card";
 
 function fmtTime(iso: string): string {
   const date = new Date(iso);
@@ -107,7 +108,7 @@ export function Chats({
                 </span>
                 <span className="conv-sub">
                   <span className={`preview ${isAgent ? "agent" : ""}`}>
-                    {last ? `${isAgent ? "AI · " : ""}${last.sender.display_name}: ${last.content.text}` : "No messages yet"}
+                    {last ? `${isAgent ? "AI · " : ""}${last.sender.display_name}: ${messagePreview(last)}` : "No messages yet"}
                   </span>
                   {c.unread_count > 0 && <span className="badge">{c.unread_count}</span>}
                   {c.muted && <span className="muted-dot" title="Muted" />}

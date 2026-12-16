@@ -16,7 +16,7 @@ from .db import SessionLocal
 from .errors import ApiError, api_error_handler, error_body
 from .instance import ensure_instance_workspace
 from .realtime import hub, start_listener
-from .routers import admin, agent_api, auth, contacts_api, conversations, push
+from .routers import actions, admin, agent_api, auth, contacts_api, conversations, push
 from .routers import realtime as realtime_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -142,6 +142,7 @@ for router in (
     auth.router,
     auth.me_router,
     conversations.router,
+    actions.router,
     contacts_api.router,
     admin.router,
     admin.platform_router,

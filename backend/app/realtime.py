@@ -120,6 +120,14 @@ def _build_event(payload: dict[str, Any]) -> dict[str, Any] | None:
                     "last_read_seq": payload.get("last_read_seq"),
                 },
             }
+        if kind == "action.updated":
+            return {
+                "type": "message.action_updated",
+                "event_id": payload.get("invocation_id", ""),
+                "tenant_id": payload.get("tenant_id"),
+                "conversation_id": payload.get("conversation_id"),
+                "data": payload,
+            }
         if kind in ("member.changed", "conversation.updated", "access.revoked", "contact.changed"):
             return {
                 "type": kind,
@@ -179,7 +187,7 @@ def listen_loop(stop: threading.Event) -> None:
                     if not event or hub.loop is None:
                         continue
                     allowed = None
-                    if payload.get("kind") in (None, "message", "read.updated") and payload.get("conversation_id"):
+                    if payload.get("kind") in (None, "message", "read.updated", "action.updated") and payload.get("conversation_id"):
                         allowed = _allowed_principals(payload["conversation_id"])
                         if not allowed:
                             continue

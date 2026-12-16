@@ -78,13 +78,51 @@ export type Sender = {
   display_name: string;
 };
 
+export type CardTextBlock = { type: "text" | "markdown"; text: string };
+export type FactsBlock = { type: "facts"; items: { label: string; value: string }[] };
+export type SourceBlock = { type: "source"; title: string; url: string; snippet?: string | null };
+export type DividerBlock = { type: "divider" };
+export type StatusBlock = {
+  type: "status";
+  status: "pending" | "submitted" | "completed" | "failed" | "expired";
+  label?: string | null;
+};
+export type CardAction = {
+  id: string;
+  label: string;
+  style: "primary" | "secondary" | "danger";
+  value?: Record<string, unknown>;
+  expires_at?: string | null;
+};
+export type ActionsBlock = { type: "actions"; actions: CardAction[] };
+export type CardBlock = CardTextBlock | FactsBlock | SourceBlock | DividerBlock | StatusBlock | ActionsBlock;
+
+export type TextContent = { type: "text"; version: number; text: string };
+export type CardContent = {
+  type: "card";
+  version: number;
+  title?: string | null;
+  fallback_text: string;
+  blocks: CardBlock[];
+};
+export type MessageContent = TextContent | CardContent;
+
+export type ActionState = {
+  invocation_id: string;
+  status: "pending" | "submitted" | "completed" | "failed" | "expired";
+  result?: Record<string, unknown>;
+  updated_at?: string | null;
+};
+
 export type Message = {
   id: string;
   conversation_id: string;
   seq: string;
   sender: Sender;
   client_message_id: string;
-  content: { type: string; version: number; text: string };
+  content: MessageContent;
+  preview?: string;
+  action_states?: Record<string, ActionState>;
   mentions: { principal_id: string }[];
   reply_to_message_id: string | null;
   reply_to?: { id: string; seq: string; sender_principal_id: string; text: string | null; unavailable?: boolean } | null;

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://denvoy.local/contracts/action_event.v1.json",
+  "title": "Denvoy message.action_invoked webhook payload v1",
+  "description": "Frozen shared event contract. Denvoy emits this signed webhook; the Agent Platform verifies the action token binding (case, actor, message, interaction, summary revision, expiry) before any write.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schema_version", "event", "tenant_id", "agent_id", "conversation", "message", "actor", "invocation", "occurred_at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "event": { "const": "message.action_invoked" },
+    "event_id": { "type": "string" },
+    "tenant_id": { "type": "string" },
+    "agent_id": { "type": "string" },
+    "conversation": {
+      "type": "object",
+      "required": ["id", "type", "seq"],
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "enum": ["direct", "group"] },
+        "seq": { "type": "string" }
+      }
+    },
+    "message": {
+      "type": "object",
+      "required": ["id", "seq", "action_id"],
+      "properties": {
+        "id": { "type": "string" },
+        "seq": { "type": "string" },
+        "action_id": { "type": "string" },
+        "action_label": { "type": ["string", "null"] },
+        "value": { "type": "object" }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "required": ["principal_id", "type", "display_name"],
+      "properties": {
+        "principal_id": { "type": "string" },
+        "type": { "const": "human" },
+        "display_name": { "type": "string" }
+      }
+    },
+    "invocation": {
+      "type": "object",
+      "required": ["id", "status"],
+      "properties": {
+        "id": { "type": "string" },
+        "status": { "enum": ["pending", "submitted", "completed", "failed", "expired"] }
+      }
+    },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "grant_revision": { "type": "integer" }
+  }
+}

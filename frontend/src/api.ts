@@ -100,6 +100,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ kind: "direct", peer_id: peerId }),
     }),
+  invokeAction: (
+    tenantId: string,
+    conversationId: string,
+    messageId: string,
+    actionId: string,
+    clientActionId: string
+  ) =>
+    request<{
+      action: { invocation_id: string; status: string; result: Record<string, unknown>; updated_at?: string | null };
+      created: boolean;
+    }>(`/tenants/${tenantId}/conversations/${conversationId}/messages/${messageId}/actions/${actionId}`, {
+      method: "POST",
+      body: JSON.stringify({ client_action_id: clientActionId }),
+    }),
   createGroup: (tenantId: string, title: string, memberIds: string[]) =>
     request<{ conversation: Conversation; created: boolean }>(`/tenants/${tenantId}/conversations`, {
       method: "POST",

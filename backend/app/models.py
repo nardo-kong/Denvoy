@@ -173,6 +173,24 @@ class Message(TimestampMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class MessageActionInvocation(TimestampMixin, Base):
+    __tablename__ = "message_action_invocations"
+    __table_args__ = (
+        UniqueConstraint("message_id", "action_id", "actor_principal_id", name="uq_message_action_actor"),
+        Index("ix_message_action_message", "message_id", "action_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False)
+    message_id: Mapped[str] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True)
+    action_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_principal_id: Mapped[str] = mapped_column(ForeignKey("principals.id", ondelete="CASCADE"), nullable=False)
+    client_action_id: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="submitted", nullable=False)
+    result_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class MessageMention(Base):
     __tablename__ = "message_mentions"
     __table_args__ = (UniqueConstraint("message_id", "mentioned_principal_id", name="uq_mention"),)

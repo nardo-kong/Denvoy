@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
+import { messagePreview } from "./card";
 import { AcceptInvite } from "./components/AcceptInvite";
 import { Admin } from "./components/Admin";
 import { Chats } from "./components/Chats";
@@ -71,6 +72,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [listLoadingMore, setListLoadingMore] = useState(false);
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [convCursor, setConvCursor] = useState<string | null>(null);
   const [invite, setInvite] = useState<string | null>(inviteFromUrl("invite"));
   const [contactInvite, setContactInvite] = useState<string | null>(
@@ -235,7 +237,30 @@ export default function App() {
           return copy;
         });
         if (!isActive && message.sender.principal_id !== t.principal_id && document.visibilityState === "visible") {
-          showToast(`${message.sender.display_name}: ${message.content.text.slice(0, 60)}`);
+          showToast(`${message.sender.display_name}: ${messagePreview(message).slice(0, 60)}`);
+        }
+        return;
+      }
+      if (event.type === "message.action_updated" && data) {
+        if (data.principal_id === t.principal_id && data.message_id && data.action_id) {
+          const status = String(data.status) as "pending" | "submitted" | "completed" | "failed" | "expired";
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === data.message_id
+                ? {
+                    ...m,
+                    action_states: {
+                      ...(m.action_states ?? {}),
+                      [String(data.action_id)]: {
+                        invocation_id: String(data.invocation_id || ""),
+                        status,
+                        result: (data.result as Record<string, unknown>) || {},
+                      },
+                    },
+                  }
+                : m
+            )
+          );
         }
         return;
       }
@@ -426,7 +451,7 @@ export default function App() {
           id: quoted.id,
           seq: quoted.seq,
           sender_principal_id: quoted.sender.principal_id,
-          text: quoted.content.text,
+          text: messagePreview(quoted),
         };
     }
     try {
@@ -470,6 +495,59 @@ export default function App() {
       setMessages((prev) =>
         prev.map((m) => (m.client_message_id === message.client_message_id ? { ...m, localStatus: "failed" } : m))
       );
+    }
+  }
+
+  async function handleAction(message: Message, actionId: string) {
+    const t = tenantRef.current;
+    if (!t || !active || actionBusy) return;
+    setActionBusy(actionId);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === message.id
+          ? {
+              ...m,
+              action_states: {
+                ...(m.action_states ?? {}),
+                [actionId]: { invocation_id: "local", status: "submitted" },
+              },
+            }
+          : m
+      )
+    );
+    try {
+      const clientActionId = `act-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const res = await api.invokeAction(t.id, active.id, message.id, actionId, clientActionId);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === message.id
+            ? {
+                ...m,
+                action_states: {
+                  ...(m.action_states ?? {}),
+                  [actionId]: {
+                    invocation_id: res.action.invocation_id,
+                    status: res.action.status as "pending" | "submitted" | "completed" | "failed" | "expired",
+                    result: res.action.result || {},
+                    updated_at: res.action.updated_at,
+                  },
+                },
+              }
+            : m
+        )
+      );
+    } catch (err) {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== message.id) return m;
+          const next = { ...(m.action_states ?? {}) };
+          delete next[actionId];
+          return { ...m, action_states: next };
+        })
+      );
+      showToast(err instanceof ApiError ? err.message : "Action failed");
+    } finally {
+      setActionBusy(null);
     }
   }
 
@@ -637,6 +715,8 @@ export default function App() {
             onSend={handleSend}
             onRetry={retry}
             onLoadEarlier={loadEarlier}
+            actionBusy={actionBusy}
+            onAction={handleAction}
             onRead={(seq) => {
               if (active) void markRead(active.id, seq);
             }}

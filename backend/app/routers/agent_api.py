@@ -21,7 +21,7 @@ from ..models import (
     Message,
     Principal,
 )
-from ..schemas import AgentSendIn
+from ..schemas import ActionStatusIn, AgentSendIn
 from ..security import constant_time_eq, hash_token
 from ..services import authz
 from ..services.messaging import create_message, members_public, serialize_message
@@ -174,7 +174,7 @@ def agent_messages(
     has_more = len(rows) > limit
     rows = rows[:limit]
     return {
-        "items": [serialize_message(db, m, visible_after=membership.joined_seq) for m in rows],
+        "items": [serialize_message(db, m, visible_after=membership.joined_seq, viewer_principal_id=principal.id) for m in rows],
         "has_more": has_more,
         "high_water_seq": str(conv.next_seq - 1),
     }
@@ -203,15 +203,43 @@ def agent_send(
         conversation=conv,
         sender=principal,
         client_message_id=client_message_id,
-        content=payload.content.model_dump(),
+        content=payload.content.model_dump(mode="json"),
         mentions=[],
         reply_to_id=payload.reply_to_message_id,
         membership=membership,
     )
     return JSONResponse(
         status_code=201 if created else 200,
-        content={"message": serialize_message(db, message, visible_after=membership.joined_seq), "created": created},
+        content={"message": serialize_message(db, message, visible_after=membership.joined_seq, viewer_principal_id=principal.id), "created": created},
     )
+
+
+@router.post("/conversations/{conversation_id}/messages/{message_id}/actions/{action_id}/status")
+def agent_update_action_status(
+    conversation_id: str,
+    message_id: str,
+    action_id: str,
+    payload: ActionStatusIn,
+    ctx: tuple[Agent, Principal, AgentCredential] = Depends(agent_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    from ..services.actions import action_public, update_action_status
+
+    agent, principal, cred = ctx
+    _require_scope(cred, "messages:send")
+    _granted(db, agent, conversation_id)
+    inv = update_action_status(
+        db,
+        agent=agent,
+        sender=principal,
+        conversation_id=conversation_id,
+        message_id=message_id,
+        action_id=action_id,
+        actor_principal_id=payload.actor_principal_id,
+        status=payload.status,
+        result=payload.result,
+    )
+    return {"action": action_public(inv)}
 
 
 @router.get("/identity-links/{human_principal_id}")

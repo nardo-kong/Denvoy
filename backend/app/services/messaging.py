@@ -18,6 +18,7 @@ from ..models import (
     ConversationMembership,
     IdentityLink,
     Message,
+    MessageActionInvocation,
     MessageMention,
     OutboxEvent,
     Principal,
@@ -33,7 +34,29 @@ def utcnow() -> datetime:
 
 
 def content_text(content: dict[str, Any]) -> str:
+    """Text preview/fallback for both legacy text and interactive card content."""
+    if isinstance(content, dict) and content.get("type") == "card":
+        return str(content.get("fallback_text") or "")
     return str(content.get("text", ""))
+
+
+def card_actions(content: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(content, dict) or content.get("type") != "card":
+        return []
+    out: list[dict[str, Any]] = []
+    for block in content.get("blocks") or []:
+        if isinstance(block, dict) and block.get("type") == "actions":
+            for action in block.get("actions") or []:
+                if isinstance(action, dict) and action.get("id"):
+                    out.append(action)
+    return out
+
+
+def find_card_action(content: dict[str, Any], action_id: str) -> dict[str, Any] | None:
+    for action in card_actions(content):
+        if action.get("id") == action_id:
+            return action
+    return None
 
 
 def mention_ids(mentions: list[dict[str, Any]]) -> list[str]:
@@ -45,7 +68,13 @@ def mention_ids(mentions: list[dict[str, Any]]) -> list[str]:
     return seen
 
 
-def serialize_message(db: Session, message: Message, visible_after: int = 0, include_reply_text: bool = True) -> dict[str, Any]:
+def serialize_message(
+    db: Session,
+    message: Message,
+    visible_after: int = 0,
+    include_reply_text: bool = True,
+    viewer_principal_id: str | None = None,
+) -> dict[str, Any]:
     sender = db.get(Principal, message.sender_principal_id)
     reply = db.get(Message, message.reply_to_id) if message.reply_to_id else None
     reply_visible = None
@@ -63,6 +92,20 @@ def serialize_message(db: Session, message: Message, visible_after: int = 0, inc
         {"principal_id": m.mentioned_principal_id}
         for m in db.scalars(select(MessageMention).where(MessageMention.message_id == message.id))
     ]
+    action_states: dict[str, dict[str, Any]] = {}
+    if viewer_principal_id:
+        for inv in db.scalars(
+            select(MessageActionInvocation).where(
+                MessageActionInvocation.message_id == message.id,
+                MessageActionInvocation.actor_principal_id == viewer_principal_id,
+            )
+        ):
+            action_states[inv.action_id] = {
+                "invocation_id": inv.id,
+                "status": inv.status,
+                "result": inv.result_json,
+                "updated_at": inv.updated_at.isoformat() if inv.updated_at else None,
+            }
     return {
         "id": message.id,
         "conversation_id": message.conversation_id,
@@ -74,6 +117,8 @@ def serialize_message(db: Session, message: Message, visible_after: int = 0, inc
         },
         "client_message_id": message.client_message_id,
         "content": message.content_json,
+        "preview": content_text(message.content_json)[:280],
+        "action_states": action_states,
         "mentions": mentions,
         "reply_to_message_id": message.reply_to_id,
         "reply_to": reply_visible,
@@ -128,7 +173,7 @@ def create_message(
     mentions = mentions or []
     text_value = content_text(content)
     if not text_value.strip():
-        raise ApiError(422, "invalid_content", "Message text must not be blank")
+        raise ApiError(422, "invalid_content", "Message preview/fallback text must not be blank")
     if len(text_value) > settings.max_message_chars:
         raise ApiError(422, "invalid_content", "Message text is too long")
 
@@ -354,6 +399,8 @@ def _enqueue_push_deliveries(db: Session, *, conv: Conversation, message: Messag
                         "subscription_id": sub.id,
                         "seq": str(message.seq),
                         "tenant_id": conv.tenant_id,
+                        "preview": content_text(message.content_json)[:160],
+                        "sender_name": sender.display_name,
                     },
                     target_type="push",
                     target_id=sub.id,

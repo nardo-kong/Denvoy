@@ -78,7 +78,7 @@ def conv_summary(db: Session, conv: Conversation, membership: ConversationMember
         "muted": membership.muted,
         "archived": membership.archived,
         "last_activity_at": conv.last_activity_at.isoformat(),
-        "last_message": serialize_message(db, last, visible_after=membership.joined_seq) if last else None,
+        "last_message": serialize_message(db, last, visible_after=membership.joined_seq, viewer_principal_id=membership.principal_id) if last else None,
         "high_water_seq": str(conv.next_seq - 1),
         "joined_seq": membership.joined_seq,
     }
@@ -562,14 +562,14 @@ def list_messages(
         has_more = len(rows) > limit
         rows = rows[:limit]
         rows.reverse()
-        items = [serialize_message(db, m, visible_after=membership.joined_seq) for m in rows]
+        items = [serialize_message(db, m, visible_after=membership.joined_seq, viewer_principal_id=me.id) for m in rows]
         next_cursor = str(rows[0].seq) if has_more and rows else None
     elif after_seq is not None:
         q = base.where(Message.seq > after_seq).order_by(Message.seq.asc()).limit(limit + 1)
         rows = list(db.scalars(q))
         has_more = len(rows) > limit
         rows = rows[:limit]
-        items = [serialize_message(db, m, visible_after=membership.joined_seq) for m in rows]
+        items = [serialize_message(db, m, visible_after=membership.joined_seq, viewer_principal_id=me.id) for m in rows]
         next_cursor = str(rows[-1].seq) if has_more and rows else None
     else:
         q = base.order_by(Message.seq.desc()).limit(limit + 1)
@@ -577,7 +577,7 @@ def list_messages(
         has_more = len(rows) > limit
         rows = rows[:limit]
         rows.reverse()
-        items = [serialize_message(db, m, visible_after=membership.joined_seq) for m in rows]
+        items = [serialize_message(db, m, visible_after=membership.joined_seq, viewer_principal_id=me.id) for m in rows]
         next_cursor = str(rows[0].seq) if has_more and rows else None
 
     return {
@@ -603,14 +603,14 @@ def post_message(
         conversation=conv,
         sender=me,
         client_message_id=payload.client_message_id,
-        content=payload.content.model_dump(),
+        content=payload.content.model_dump(mode="json"),
         mentions=[m.model_dump() for m in payload.mentions],
         reply_to_id=payload.reply_to_message_id,
         membership=membership,
     )
     return JSONResponse(
         status_code=201 if created else 200,
-        content={"message": serialize_message(db, message, visible_after=membership.joined_seq), "created": created},
+        content={"message": serialize_message(db, message, visible_after=membership.joined_seq, viewer_principal_id=me.id), "created": created},
     )
 
 

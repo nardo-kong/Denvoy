@@ -5,6 +5,33 @@ Environment: Linux 2 vCPU / 7 GB, Docker 29.1.3, Compose 2.40.3, PostgreSQL 17,
 Python 3.12, Node 22. Public test URL: `https://wmhotel.tail05ae80.ts.net`
 (Tailscale Funnel, synthetic data only).
 
+## 2026-12-16 — Interactive Message Framework v1
+
+Denvoy now persists, renders and acts on Agent-sent cards without executing
+HTML/JavaScript. Shared contracts are frozen in `contracts/interactive_message.v1.json`
+and `contracts/action_event.v1.json` (byte-identical in Agent Platform
+`contracts/jsonschema/`).
+
+| Item | Status | Evidence |
+|---|---|---|
+| Text + Card content schema | PASS | Pydantic discriminated union; invalid duplicate action ids / javascript URLs return 422; 39 Denvoy tests pass |
+| Text/Markdown/FactSet/Source/Divider/ActionButton/Status | PASS | Card renderer `frontend/src/card.tsx`; live knowledge card screenshot |
+| Persistence, Agent API, history, WS, Push preview/fallback | PASS | `test_interactive_cards.py`; preview field in push outbox; live card stored and reloaded |
+| Safe CardRenderer | PASS | Declarative React text nodes, http(s) links only, no HTML/JS execution |
+| Action invocation API + signed webhook | PASS | `POST /actions/{id}`, outbox `message.action_invoked`; live action event completed |
+| Auth: user, membership, agent grant, message, expiry | PASS | backend tests: outsider/actor mismatch, expired, duplicate, already-used sibling action |
+| Status lifecycle + cross-device sync | PASS | submitted → completed; WS `message.action_updated`; reload/mobile shows completed |
+| Denvoy live acceptance | PASS | knowledge card → Resolved: AP case RESOLVED, `ticket_operations=0`; Confirm card → Edit details → Cancel: ABANDONED, no ticket |
+| Agent Platform cards/actions | PASS | AP 97 passed, 1 skipped (fixture): knowledge/source/feedback card, FactSet confirm/edit/cancel, token binding, workflow transitions |
+| Non-HelpDesk generic card | PASS | `test_generic_non_helpdesk_agent_card_reuses_framework` (Expense approval Approve/Reject); AP `test_generic_cards.py` |
+| Live Confirm ticket creation | NOT RUN (live Zammad) | verified in isolated fixture tests; intentionally no live Zammad ticket created |
+| Responsive screenshot QA | PASS (Playwright + browser) | `e2e/tests/interactive-card.spec.ts` 1 passed (10.7s, image v1.66.0); screenshots `docs/qa/playwright-card-*.png`, `interactive-confirm-*.png`; mobile overflow 0 |
+
+Live staging URL: `https://d-hrt.tail05ae80.ts.net/` (synthetic demo only).
+Remaining non-scope: Gate A reliability rows and Gate B/C from the earlier report;
+interactive framework does not mark the whole P0 complete.
+Agent Platform evidence and live checks are recorded in `/opt/agent-platform/docs/INTERACTIVE_MESSAGES.md`.
+
 ## 2026-12-14 architecture change — single workspace + self-registration (issue #1)
 
 Product direction changed: one deployment = one customer workspace, and users
